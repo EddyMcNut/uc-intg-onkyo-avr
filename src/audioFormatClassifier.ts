@@ -1,6 +1,6 @@
 // Shared audio format classification — single source of truth for detecting format type from an IFA audio input string.
 
-// Audio format type categories for listening-mode filtering
+// Audio format type categories for listening-mode filtering.
 export enum AudioFormatType {
   Analog = "analog",
   DTS = "dts",
