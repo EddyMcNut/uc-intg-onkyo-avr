@@ -280,6 +280,9 @@ export class EiscpDriver extends EventEmitter {
         this.emit("close");
         if (wasConnected) {
           log.warn("%s Connection closed for %s at %s:%d", logSource, this.config.model, this.config.host, this.config.port || 60128);
+          // An established connection that we did not close ourselves: the AVR (or the network) dropped it, e.g. an
+          // AVR reboot, or the AVR closing it because another client connected (setup's input-source probe).
+          if (!intentionalDisconnect) this.emit("connectionLost");
         }
         if (!intentionalDisconnect && this.config.reconnect) {
           log.info("%s Scheduling reconnection in %ds", logSource, this.config.reconnectSleep);

@@ -100,6 +100,12 @@ export default class ConnectionManager {
       this.onAvailabilityChange?.(physicalAVR, false);
     });
 
+    // Reconnect by ourselves when the AVR drops a live connection; without this the entities stayed unavailable
+    // until the Remote happened to subscribe or reconnect. Not for our own disconnect() (e.g. Remote standby).
+    eiscpInstance.on("connectionLost", () => {
+      this.scheduleReconnect(physicalAVR, physicalConnection, physicalConnection.avrConfig ?? avrConfig);
+    });
+
     eiscpInstance.on("connect", () => {
       this.onAvailabilityChange?.(physicalAVR, true);
     });
@@ -127,7 +133,8 @@ export default class ConnectionManager {
       physicalAVR,
       physicalConnection.eiscp,
       { model: avrConfig.model, host: avrConfig.ip, port: avrConfig.port },
-      () => false, // keep retrying until success; calling code will cancel if appropriate
+      // Keep retrying until success (calling code cancels if appropriate); skip when something else reconnected first.
+      () => physicalConnection.eiscp.connected,
       async (avr) => this.queryAllZonesState(avr, physicalConnection.eiscp, "after scheduled reconnection")
     );
   }

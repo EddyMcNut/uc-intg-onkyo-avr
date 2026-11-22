@@ -22,6 +22,9 @@ export interface AvrStateReader {
   getSource(entityId: string): string;
   getAudioFormat?(entityId: string): string;
   getSubSource(entityId: string): string;
+  // True while a service was selected ahead of the AVR (sub-source set optimistically) and the AVR has not confirmed
+  // it with its service list header yet; that first header must still run the service entry (e.g. TuneIn preload).
+  isServiceEntryPending?(entityId: string, serviceId: string): boolean;
 }
 
 export interface Metadata {
@@ -425,7 +428,7 @@ export class IscpCommandParser {
         this.effects.applyServiceEntryListHeader(entityId, detectedService, header);
       }
       const currentSubSource = this.stateReader.getSubSource(entityId);
-      if (currentSubSource !== detectedService) {
+      if (currentSubSource !== detectedService || this.stateReader.isServiceEntryPending?.(entityId, detectedService)) {
         result.command = "NLT";
         result.argument = getCanonicalServiceName(detectedService) || detectedService;
         return result;

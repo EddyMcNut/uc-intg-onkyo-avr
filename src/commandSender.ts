@@ -382,6 +382,10 @@ export class CommandSender {
     // service's handler or return its cached menu.
     if (OPTIMISTIC_SUB_SOURCES.has(serviceId)) {
       this.avrStateApi.setSubSource(entityId, serviceId);
+      // TuneIn My Presets (modern and legacy) preloads the presets on the service entry that the AVR's "TuneIn Radio"
+      // header triggers. With the sub-source already set that header no longer counts as a change, so mark the
+      // entry as pending. (1.0.0 skipped the optimistic set for "TuneIn Radio" by its spelling, which hid this.)
+      if (serviceId === TUNEIN_SERVICE_ID) this.avrStateApi.markServiceEntryPending(entityId, serviceId);
     }
   }
 }

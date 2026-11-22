@@ -250,6 +250,7 @@ export class ZoneAgnosticUpdateProcessor {
 
     for (const zoneEntityId of affectedZones) {
       const previousSubSource = this.state.getSubSource(zoneEntityId);
+      this.state.clearServiceEntryPending(zoneEntityId); // the AVR confirmed the service: entry runs once
       this.state.setSubSource(zoneEntityId, serviceName, this.eiscpInstance, eventZone, this.driver);
       // Track zones entering this service for adapter initialization
       if (previousSubSource !== normalizedService) {

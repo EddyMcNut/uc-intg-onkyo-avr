@@ -70,6 +70,9 @@ export interface AvrStateApi {
   setSource(entityId: string, source: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean;
   setSubSource(entityId: string, subSource: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean;
   setPlaybackStatus(entityId: string, playbackStatus: string, driver?: uc.IntegrationAPI): boolean;
+  markServiceEntryPending(entityId: string, serviceId: string): void;
+  isServiceEntryPending(entityId: string, serviceId: string): boolean;
+  clearServiceEntryPending(entityId: string): void;
 
   // Utility methods
   clearState(entityId: string): void;

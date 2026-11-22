@@ -18,6 +18,8 @@ interface EntityState {
   audioFormat: string;
   powerState: string;
   volume: number;
+  // Service selected ahead of the AVR's confirmation (see markServiceEntryPending).
+  pendingServiceEntry?: string;
 }
 
 // Manages per-entity state (source, volume, power, etc.) — each AVR zone has independent state.
@@ -180,9 +182,26 @@ export class AvrStateManager {
   }
 
   // Set sub-source for an entity, returns true if changed
+  // The sub-source was set ahead of the AVR (optimistically, when a source is selected): the AVR's first service list
+  // header for it must still run the service entry, although the sub-source no longer changes then.
+  markServiceEntryPending(entityId: string, serviceId: string): void {
+    this.getState(entityId).pendingServiceEntry = toServiceId(serviceId);
+  }
+
+  isServiceEntryPending(entityId: string, serviceId: string): boolean {
+    return this.states.get(entityId)?.pendingServiceEntry === toServiceId(serviceId);
+  }
+
+  clearServiceEntryPending(entityId: string): void {
+    const state = this.states.get(entityId);
+    if (state) delete state.pendingServiceEntry;
+  }
+
   setSubSource(entityId: string, subSource: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean {
     const state = this.getState(entityId);
     const normalizedSubSource = toServiceId(subSource);
+    // Switching to another service drops a confirmation still awaited for the previous one.
+    if (state.pendingServiceEntry !== undefined && state.pendingServiceEntry !== normalizedSubSource) delete state.pendingServiceEntry;
 
     if (state.subSource !== normalizedSubSource) {
       log.info("%s [%s] sub-source changed from '%s' to '%s'", logSource, entityId, state.subSource, subSource);
