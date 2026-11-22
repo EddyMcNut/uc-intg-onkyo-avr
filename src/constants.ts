@@ -7,6 +7,9 @@ export const QUERY_DEFAULT_DELAY = 250;
 export const CONNECTION_TIMEOUT = 3000;
 // Delay before re-querying AV info after transient format (ms)
 export const AV_INFO_REQUERY_DELAY = 4000;
+// Re-queries in a row while the format stays transient. NET sources (Spotify, TuneIn, ...) report 'N/A' for as long
+// as they play, so without a limit every 'N/A' reply would schedule the next query, forever.
+export const AV_INFO_REQUERY_MAX = 3;
 // Default timeout for waitForConnect (ms)
 export const WAIT_FOR_CONNECT_TIMEOUT = 5000;
 

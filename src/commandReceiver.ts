@@ -12,7 +12,7 @@ import log, { getLogLevel } from "./loggers.js";
 import { ZoneAgnosticUpdateProcessor } from "./zoneAgnosticUpdateProcessor.js";
 import { SENSOR_SUFFIXES } from "./sensorSuffixes.js";
 import { diracServiceKeyToOption } from "./diracSelect.js";
-import { AV_INFO_REQUERY_DELAY } from "./constants.js";
+import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX } from "./constants.js";
 import type { AvrStateApi } from "./types.js";
 import { findLearnedListeningModeName, getLearnedListeningModes, learnListeningMode } from "./learnedListeningModeStore.js";
 import {
@@ -55,6 +55,8 @@ export class CommandReceiver {
   private zoneAgnosticProcessor: ZoneAgnosticUpdateProcessor;
   private zoneAgnosticHandlers: Record<string, ZoneAgnosticHandler>;
   private avInfoRequeryTimer: ReturnType<typeof setTimeout> | null = null;
+  // Re-queries scheduled since the last known format, input change or listening-mode change.
+  private avInfoRequeryCount = 0;
   private onAvrInfo?: (entityId: string) => void;
   private readonly pendingListeningModeCodes = new Map<string, string>();
 
@@ -205,20 +207,24 @@ export class CommandReceiver {
   }
 
   // Schedule a delayed re-query so the sensor reflects the final stable value instead of staying stuck at UNKNOWN. Cancels the timer if a known format arrives before it fires.
+  // At most AV_INFO_REQUERY_MAX in a row: a format that stays transient (NET sources report 'N/A' while playing) is
+  // the final value. A known format, an input change or a listening-mode change allows new re-queries.
   private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string): void {
     const lower = audioInputValue.toLowerCase();
     const isTransient = lower === "unknown" || lower === "n/a" || lower === "---" || lower === "";
 
     if (!isTransient) {
-      if (this.avInfoRequeryTimer) {
-        clearTimeout(this.avInfoRequeryTimer);
-        this.avInfoRequeryTimer = null;
-      }
+      this.resetAvInfoRequery();
       return;
     }
 
     if (this.avInfoRequeryTimer) {
       clearTimeout(this.avInfoRequeryTimer);
+    } else if (this.avInfoRequeryCount >= AV_INFO_REQUERY_MAX) {
+      log.debug("%s [%s] AV info still '%s' after %d re-queries, not re-querying again", logSource, zone, audioInputValue, AV_INFO_REQUERY_MAX);
+      return;
+    } else {
+      this.avInfoRequeryCount++;
     }
 
     this.avInfoRequeryTimer = setTimeout(async () => {
@@ -231,6 +237,14 @@ export class CommandReceiver {
         log.warn("%s Failed to re-query AV info after transient format: %s", logSource, err);
       }
     }, AV_INFO_REQUERY_DELAY);
+  }
+
+  private resetAvInfoRequery(): void {
+    if (this.avInfoRequeryTimer) {
+      clearTimeout(this.avInfoRequeryTimer);
+      this.avInfoRequeryTimer = null;
+    }
+    this.avInfoRequeryCount = 0;
   }
 
   private async dispatchZoneAgnosticCommand(avrUpdates: AvrUpdateEvent, entityId: string, eventZone: string): Promise<boolean> {
@@ -342,6 +356,7 @@ export class CommandReceiver {
       [uc.MediaPlayerAttributes.Source]: displaySource
     });
     log.info("%s [%s] input-selector (source) set to: %s (canonical: %s)", logSource, entityId, displaySource, source);
+    this.resetAvInfoRequery();
     const avrConfig = this.config.avrs?.find((avr) => buildPhysicalAvrId(avr.model, avr.ip) === physicalAvr);
     this.driver.updateEntityAttributes(`${entityId}_input_selector`, {
       [SelectAttributes.CurrentOption]: avrConfig && physicalAvr ? displayInputSourceOption(avrConfig, physicalAvr, displaySource, this.avrContexts) : displaySource
@@ -396,6 +411,7 @@ export class CommandReceiver {
     this.driver.updateEntityAttributes(`${entityId}_listening_mode`, {
       [SelectAttributes.CurrentOption]: listeningMode
     });
+    this.resetAvInfoRequery();
     log.info("%s [%s] querying AV info after listening-mode update", logSource, entityId);
     this.eiscpInstance.command({ zone: eventZone, command: "audio-information", args: "query" }).catch((err) => {
       log.debug("%s [%s] audio-information query failed: %s", logSource, entityId, err instanceof Error ? err.message : String(err));
@@ -533,9 +549,6 @@ export class CommandReceiver {
 
   // Cleanup method to ensure no orphaned timers leak resources
   public cleanup(): void {
-    if (this.avInfoRequeryTimer) {
-      clearTimeout(this.avInfoRequeryTimer);
-      this.avInfoRequeryTimer = null;
-    }
+    this.resetAvInfoRequery();
   }
 }

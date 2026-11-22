@@ -419,6 +419,21 @@ describe("OnkyoDriver", () => {
       expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(entityId, { sourceList: ["input1"] });
     });
 
+    it("SubscribeEntities pushes the current options to subscribed select entities of a known zone", async () => {
+      const driver = await createDriver();
+      const zone = "TX-RZ50 1.2.3.4 main";
+      driver.avrInstances.set(zone, { commandSender: { sharedCmdHandler: vi.fn() } });
+
+      await eventHandlers["subscribe-entities"]([`${zone}_tuner_presets`, `${zone}_input_selector`, `${zone}_volume_sensor`, "other main_tuner_presets"]);
+
+      expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(`${zone}_tuner_presets`, { options: ["R10 80s", "NPO FunX", "STRKSTAD"] });
+      expect(mockEntityRegistrar.getTunerPresetOptions).toHaveBeenCalledWith(zone);
+      expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(`${zone}_input_selector`, { options: ["input1"] });
+      // sensors carry no option list, and entities of an unknown zone are left alone
+      expect(mockDriver.updateEntityAttributes).not.toHaveBeenCalledWith(`${zone}_volume_sensor`, expect.anything());
+      expect(mockDriver.updateEntityAttributes).not.toHaveBeenCalledWith("other main_tuner_presets", expect.anything());
+    });
+
     it("UnsubscribeEntities logs entity IDs", async () => {
       await createDriver();
 

@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { delay } from "./utils.js";
 import { SetupInputSourceProbe } from "./setupInputSourceProbe.js";
 import { EntityRegistrationCoordinator } from "./entityRegistrationCoordinator.js";
-import { ALL_SUFFIXES } from "./sensorSuffixes.js";
+import { ALL_SUFFIXES, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.js";
 
 const logSource = "driver:";
 
@@ -448,6 +448,25 @@ export default class Driver {
     this.driver.updateEntityAttributes(avrEntry, { [uc.MediaPlayerAttributes.SourceList]: options });
   }
 
+  // Send the current option lists to a freshly subscribed entity. Updates sent before the Remote instantiated an
+  // entity (e.g. presets read from NRI during setup) are dropped, so without this the select can stay empty.
+  private pushOptionsOnSubscribe(entityId: string): void {
+    if (typeof this.driver.updateEntityAttributes !== "function") {
+      return;
+    }
+    const avrEntry = baseEntityIdOf(entityId);
+    if (!this.avrInstances.has(avrEntry)) {
+      return;
+    }
+    if (entityId === avrEntry) {
+      this.driver.updateEntityAttributes(entityId, { [uc.MediaPlayerAttributes.SourceList]: this.entityRegistrar.getInputSelectorOptions(avrEntry) });
+    } else if (entityId === `${avrEntry}${SELECT_SUFFIXES.inputSelector}`) {
+      this.driver.updateEntityAttributes(entityId, { [SelectAttributes.Options]: this.entityRegistrar.getInputSelectorOptions(avrEntry) });
+    } else if (entityId === `${avrEntry}${SELECT_SUFFIXES.tunerPresets}`) {
+      this.driver.updateEntityAttributes(entityId, { [SelectAttributes.Options]: this.entityRegistrar.getTunerPresetOptions(avrEntry) });
+    }
+  }
+
   // Replace the available definition so managers that ignore updates to uninstantiated entities refresh it.
   private registerTunerPresetsEntity(avrConfig: AvrConfig): void {
     const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
@@ -616,11 +635,7 @@ export default class Driver {
       return this.runEventHandler("SubscribeEntities", async () => {
         log.info("%s Entities subscribed: %s", logSource, entityIds.join(", "));
         for (const entityId of entityIds) {
-          if (this.avrInstances.has(entityId)) {
-            if (typeof this.driver.updateEntityAttributes === "function") {
-              this.driver.updateEntityAttributes(entityId, { [uc.MediaPlayerAttributes.SourceList]: this.entityRegistrar.getInputSelectorOptions(entityId) });
-            }
-          }
+          this.pushOptionsOnSubscribe(entityId);
           await this.subscriptionHandler.handle(entityId);
         }
       });

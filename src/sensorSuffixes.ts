@@ -29,3 +29,12 @@ export const REMOTE_SUFFIX = "_remote";
 
 // All sensor/select suffixes (for use in regex construction, etc.)
 export const ALL_SUFFIXES = [...SENSOR_SUFFIXES, ...Object.values(SELECT_SUFFIXES), REMOTE_SUFFIX] as readonly string[];
+
+// Matches one of the suffixes, including its leading "_", at the end of an entity id.
+const SUFFIX_PATTERN = new RegExp(`(?:${ALL_SUFFIXES.join("|")})$`);
+
+// The zone entity id an entity belongs to: "TX-RZ50 192.168.2.103 main_tuner_presets" -> "TX-RZ50 192.168.2.103 main".
+// Ids without a known suffix are returned unchanged.
+export function baseEntityIdOf(entityId: string): string {
+  return entityId.replace(SUFFIX_PATTERN, "");
+}

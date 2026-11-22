@@ -2,14 +2,11 @@ import { AvrInstance } from "./types.js";
 import ConnectionManager from "./connectionManager.js";
 import type { AvrStateQueryService } from "./avrStateQuery.js";
 import { buildPhysicalAvrId } from "./configManager.js";
-import { ALL_SUFFIXES } from "./sensorSuffixes.js";
+import { baseEntityIdOf } from "./sensorSuffixes.js";
 import { CONNECTION_TIMEOUT } from "./constants.js";
 import log from "./loggers.js";
 
 const logSource = "subscriptionHandler:";
-
-// Build regex from the shared suffix constants to strip sensor/select suffixes from entity IDs
-const SUFFIX_PATTERN = new RegExp(`(${ALL_SUFFIXES.map((s) => s.replace(/^_/, "")).join("|")})$`);
 
 export default class SubscriptionHandler {
   constructor(
@@ -20,7 +17,7 @@ export default class SubscriptionHandler {
 
   public async handle(entityId: string): Promise<void> {
     // Normalize to base AVR entry (remove sensor/select suffix)
-    const baseEntityId = entityId.replace(SUFFIX_PATTERN, "");
+    const baseEntityId = baseEntityIdOf(entityId);
 
     const instance = this.avrInstances.get(baseEntityId);
     if (!instance) {

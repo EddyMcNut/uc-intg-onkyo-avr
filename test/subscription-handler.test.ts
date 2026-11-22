@@ -147,3 +147,21 @@ it("schedules reconnect when reconnection fails", async () => {
   expect(connectionManager.scheduleReconnect).toHaveBeenCalledWith(physicalAVR, { eiscp: mockEiscp, commandReceiver: {} }, { model, ip, port: 60128, zone: "main" });
   expect(querySpy).not.toHaveBeenCalled();
 });
+
+it.each(["_tuner_presets", "_input_selector", "_remote", "_volume_sensor", "_listening_mode"])("a subscribed sub-entity (%s) finds its zone instance and queries the zone", async (suffix) => {
+  const subMod = await import("../src/subscriptionHandler.js");
+  const SubHandler = subMod.default as any;
+
+  // Real entity id format: "<model> <ip> <zone>" + suffix. 1.0.0 stripped the suffix without its "_", leaving
+  // "... main_", so every sub-entity logged "no instance yet" and got no state on subscribe.
+  // Unique zone id per case, so the query throttle from an earlier case does not skip this one.
+  const zone = `TX-RZ50 1.2.3.4 main-${suffix}-${Date.now()}`;
+  const mockEiscp = makeMockEiscp(true);
+  const connectionManager = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: {} }), scheduleReconnect: vi.fn() };
+  const avrInstances = new Map([[zone, { config: { model: "TX-RZ50", ip: "1.2.3.4", port: 60128, zone: "main", queueThreshold: 100 } }]]);
+  const handler = new SubHandler(connectionManager, avrInstances, avrStateQueryService);
+
+  await handler.handle(`${zone}${suffix}`);
+
+  expect(querySpy).toHaveBeenCalledWith(zone, mockEiscp, "main", "on subscribe", 100);
+});
