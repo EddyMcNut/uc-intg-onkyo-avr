@@ -7,6 +7,7 @@ import { AvrInfoStore } from "./avrInfoStore.js";
 import { TuneInPresetStore } from "./tuneInBrowserStore.js";
 import { createMenuBrowseState, type MenuBrowseOption, type MenuBrowseState } from "./menuBrowseState.js";
 import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { NetPathTracker } from "./netPathTracker.js";
 
 export class AvrContext {
   readonly tunerPresets = new TunerPresetStore();
@@ -22,6 +23,8 @@ export class AvrContext {
   netScreen: "list" | "playback" | "unknown" = "unknown";
   // Number of NLT headers received (each one sets netScreen), so a caller can wait for the next one.
   netHeaderCount = 0;
+  // Where in each service's menu the AVR is, for the title-path media ids (review item 15 C).
+  readonly netPaths = new NetPathTracker();
 
   constructor(readonly physicalAvrId: string) {}
 

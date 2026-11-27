@@ -4,8 +4,8 @@ import type { MediaBrowser } from "./mediaBrowser.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_ID, TUNEIN_MENU_ROOT_TYPE } from "./mediaBrowser.js";
+import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
 import { listTuneInMenuOptions, getTuneInMenuBrowseState, resetTuneInMenuBrowseState } from "./tuneInMenuStore.js";
-import { looksLikeTuneInDirectory } from "./tuneInFilters.js";
 import { AVR_DEFAULTS, findAvrConfig, type ConfigSource } from "./configManager.js";
 import type { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
@@ -16,41 +16,6 @@ const logSource = "tuneInBrowseHandler:";
 
 type CmdHandlerFn = (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
 type RawSendFn = (cmd: string) => Promise<void>;
-
-type TuneInMenuSelection = {
-  menuIndex: number;
-  title: string;
-  mediaId: string;
-  isBrowsable: boolean;
-};
-
-function resolveTuneInMenuSelection(entityId: string, mediaId: string | undefined, mediaType: string | undefined, contexts: AvrContextRegistry): TuneInMenuSelection | undefined {
-  if (!mediaId) {
-    return undefined;
-  }
-  if (mediaType !== undefined && mediaType !== TUNEIN_MENU_ROOT_TYPE) {
-    return undefined;
-  }
-
-  const match = mediaId.match(/^tunein:menu:(\d+):(.+)$/);
-  if (!match) {
-    return undefined;
-  }
-
-  const menuIndex = parseInt(match[1], 10);
-  if (isNaN(menuIndex) || menuIndex < 1) {
-    return undefined;
-  }
-
-  const decodedTitle = decodeURIComponent(match[2]);
-  const option = listTuneInMenuOptions(entityId, contexts).find((item) => item.menuIndex === menuIndex);
-  return {
-    menuIndex,
-    title: decodedTitle,
-    mediaId,
-    isBrowsable: option?.isBrowsable ?? looksLikeTuneInDirectory(decodedTitle)
-  };
-}
 
 export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   protected readonly logSource = logSource;
@@ -173,7 +138,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
       return undefined;
     }
 
-    const selection = resolveTuneInMenuSelection(entityId, options.media_id, options.media_type, this.avrContexts);
+    const selection = this.mediaBrowser.services.tuneIn.resolveMenuOption(entityId, options.media_id, options.media_type ?? TUNEIN_MENU_ROOT_TYPE);
     const isBackRequest = options.media_id === TUNEIN_MENU_BACK_ID && (options.media_type === undefined || options.media_type === TUNEIN_MENU_ROOT_TYPE);
     const isExplicitMainMenuSelection = options.media_id === TUNEIN_MENU_ROOT_ID && options.media_type === TUNEIN_MENU_ROOT_TYPE;
     const isRootRequest = !options.media_id || isExplicitMainMenuSelection;
@@ -245,6 +210,15 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
       });
     }
 
+    // A path id of the list shown itself (the Remote paging it): nothing to select (review item 15 C).
+    if (selection?.isCurrentList) {
+      return this.mediaBrowser.browseMedia(entityId, {
+        ...options,
+        media_id: TUNEIN_MENU_ROOT_ID,
+        media_type: TUNEIN_MENU_ROOT_TYPE
+      });
+    }
+
     if (selection) {
       if (!this.isLegacyNavigation(entityId) && selection.isBrowsable && (options.paging?.offset ?? 0) === 0) {
         // A new TuneIn folder is a new XML context. Clear the previous
@@ -256,6 +230,8 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
       if (browseState) browseState.showMainMenuShortcut = true;
 
       if ((options.paging?.offset ?? 0) === 0) {
+        if (selection.isBrowsable && selection.segment) this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(TUNEIN_SERVICE_ID, selection.segment);
+        // The positional id: the list may have been reset above, so a title path could not be found in it any more.
         await cmdHandler(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, {
           media_id: selection.mediaId,
           media_type: TUNEIN_MENU_ROOT_TYPE

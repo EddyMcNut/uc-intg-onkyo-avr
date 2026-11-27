@@ -28,9 +28,6 @@ import {
   isTidalMainMenuRequest,
   isTuneInBackRequest,
   isTuneInMenuRootRequest,
-  resolveDeezerMenuOption,
-  resolveMusicServerMenuOption,
-  resolveTidalMenuOption,
   resolveTuneInPreset,
   type MediaBrowserServices
 } from "./mediaBrowserServices.js";
@@ -51,9 +48,6 @@ export {
   isTidalMainMenuRequest,
   isTuneInBackRequest,
   isTuneInMenuRootRequest,
-  resolveDeezerMenuOption,
-  resolveMusicServerMenuOption,
-  resolveTidalMenuOption,
   resolveTuneInPreset,
   MUSIC_SERVER_BACK_ID,
   MUSIC_SERVER_MENU_ROOT_ID,

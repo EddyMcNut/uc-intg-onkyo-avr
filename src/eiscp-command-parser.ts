@@ -5,6 +5,7 @@ import { detectServiceFromText, detectServiceFromAsciiPrefix, getCanonicalServic
 import { hasServiceCapability, toServiceId } from "./networkServices.js";
 import { parseAvrInfo } from "./avrInfoStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
+import { browseServiceOfNetCode } from "./browseServiceContract.js";
 import { physicalAvrIdFromEntityId } from "./configManager.js";
 import log, { isDebugEnabled } from "./loggers.js";
 import type { ListHeader, ParserEffects } from "./parserEffects.js";
@@ -419,6 +420,12 @@ export class IscpCommandParser {
       .trim();
     if (!text) {
       return result;
+    }
+
+    // The list's place in its service's menu (review item 15 C): layer 01 is the service's root list.
+    const pathService = browseServiceOfNetCode(value.substring(0, 2));
+    if (context && pathService && value[2] !== "2" && /^[0-9A-Fa-f]{2}$/.test(value.substring(12, 14))) {
+      context.netPaths.onListHeader(pathService, parseInt(value.substring(12, 14), 16), text);
     }
 
     const currentSource = this.stateReader.getSource(entityId);

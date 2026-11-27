@@ -1,3 +1,4 @@
+import { TuneInMediaBrowser } from "../src/tuneInMediaBrowser.js";
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
@@ -64,7 +65,12 @@ describe("TuneInBrowseHandler", () => {
     avrStateApi = { getSubSource: vi.fn(() => "tunein") };
     cmdHandler = vi.fn().mockResolvedValue(uc.StatusCodes.Ok);
     rawSend = vi.fn().mockResolvedValue(undefined);
-    handler = new TuneInBrowseHandler(avrStateApi, testAvrContexts, { browseMedia: mediaBrowser.browseMedia } as never, testConfigStore);
+    handler = new TuneInBrowseHandler(
+      avrStateApi,
+      testAvrContexts,
+      { browseMedia: mediaBrowser.browseMedia, services: { tuneIn: new TuneInMediaBrowser(testAvrContexts, testConfigStore) } } as never,
+      testConfigStore
+    );
     vi.spyOn(handler, "waitForListMetadata" as any).mockResolvedValue(undefined);
     vi.spyOn(handler, "harvestListItems" as any).mockResolvedValue(undefined);
   });
@@ -327,6 +333,37 @@ describe("TuneInBrowseHandler", () => {
 
       expect(cmdHandler).not.toHaveBeenCalled();
       expect(mediaBrowser.browseMedia).toHaveBeenCalled();
+    });
+
+    // Review item 15 C1: title-path ids.
+    it("a path id of the list shown only renders it, also on page 1", async () => {
+      const paths = testAvrContexts.forEntity(entityId)!.netPaths;
+      paths.onListHeader("tunein", 1, "TuneIn Radio");
+      paths.onListHeader("tunein", 2, "By Location");
+
+      await handler.browse(entityId, { media_id: "tunein:path:By Location", media_type: "tunein://menu", paging: { offset: 0 } }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalled();
+    });
+
+    it("a path id of a folder in the list shown opens it by its position and names the next list", async () => {
+      const paths = testAvrContexts.forEntity(entityId)!.netPaths;
+      paths.onListHeader("tunein", 1, "TuneIn Radio");
+      paths.onListHeader("tunein", 2, "By Location");
+      tuneInStore.listTuneInMenuOptions.mockReturnValue([
+        { menuIndex: 4, title: "Asia", mediaId: "tunein:menu:4:Asia", isBrowsable: true },
+        { menuIndex: 5, title: "Europe", mediaId: "tunein:menu:5:Europe", isBrowsable: true }
+      ]);
+
+      await handler.browse(entityId, { media_id: "tunein:path:By Location/Europe", media_type: "tunein://menu", paging: { offset: 0 } }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).toHaveBeenCalledWith(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, { media_id: "tunein:menu:5:Europe", media_type: "tunein://menu" });
+      paths.onListHeader("tunein", 3, "Europe");
+      expect(paths.path("tunein")).toEqual([
+        { title: "By Location", occurrence: 1 },
+        { title: "Europe", occurrence: 1 }
+      ]);
     });
 
     it("handles selection with undefined paging (offset defaults to 0)", async () => {

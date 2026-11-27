@@ -17,19 +17,16 @@ import { getKnownListeningModes } from "./listeningModePreferences.js";
 import {
   isTidalMainMenuRequest,
   isTidalBackRequest,
-  resolveTidalMenuOption,
   TIDAL_BACK_ID,
   TIDAL_ROOT_ID,
   TIDAL_ROOT_TYPE,
   isDeezerMainMenuRequest,
   isDeezerBackRequest,
-  resolveDeezerMenuOption,
   DEEZER_BACK_ID,
   DEEZER_ROOT_ID,
   DEEZER_ROOT_TYPE,
   isMusicServerMainMenuRequest,
   isMusicServerBackRequest,
-  resolveMusicServerMenuOption,
   MUSIC_SERVER_BACK_ID,
   MUSIC_SERVER_ROOT_ID,
   MUSIC_SERVER_ROOT_TYPE
@@ -39,6 +36,7 @@ import { tidalStore } from "./tidalBrowserStore.js";
 import { deezerStore } from "./deezerBrowserStore.js";
 import { musicServerStore } from "./musicServerBrowserStore.js";
 import { TuneInBrowseHandler } from "./tuneInBrowseHandler.js";
+import { DEEZER_SERVICE_ID, MUSIC_SERVER_SERVICE_ID, TIDAL_SERVICE_ID } from "./browseServiceContract.js";
 import { SELECT_SUFFIXES } from "./sensorSuffixes.js";
 import { DIRAC_OPTION_LABELS } from "./diracSelect.js";
 import { createRemoteEntity as buildRemoteEntity } from "./remoteEntity.js";
@@ -77,7 +75,8 @@ export default class EntityRegistrar {
         browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isTidalMainMenuRequest,
         isBackRequest: isTidalBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveTidalMenuOption(mediaId, mediaType),
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.tidal.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(TIDAL_SERVICE_ID, segment),
         resetState: (entityId) => tidalStore.resetState(entityId, this.avrContexts),
         getBrowseState: (entityId) => tidalStore.getBrowseState(entityId, this.avrContexts),
         listMenuItems: (entityId) => tidalStore.listOptions(entityId, this.avrContexts),
@@ -95,7 +94,8 @@ export default class EntityRegistrar {
         browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isDeezerMainMenuRequest,
         isBackRequest: isDeezerBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveDeezerMenuOption(mediaId, mediaType),
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.deezer.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(DEEZER_SERVICE_ID, segment),
         resetState: (entityId) => deezerStore.resetState(entityId, this.avrContexts),
         getBrowseState: (entityId) => deezerStore.getBrowseState(entityId, this.avrContexts),
         listMenuItems: (entityId) => deezerStore.listOptions(entityId, this.avrContexts),
@@ -113,7 +113,8 @@ export default class EntityRegistrar {
         browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isMusicServerMainMenuRequest,
         isBackRequest: isMusicServerBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveMusicServerMenuOption(mediaId, mediaType),
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.musicServer.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(MUSIC_SERVER_SERVICE_ID, segment),
         resetState: (entityId) => musicServerStore.resetState(entityId, this.avrContexts),
         getBrowseState: (entityId) => musicServerStore.getBrowseState(entityId, this.avrContexts),
         listMenuItems: (entityId) => musicServerStore.listOptions(entityId, this.avrContexts),

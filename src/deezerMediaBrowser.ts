@@ -1,4 +1,4 @@
-import type { MenuBrowseOption } from "./menuBrowseState.js";
+import type { ResolvedMenuOption } from "./menuBrowseState.js";
 import { deezerStore } from "./deezerBrowserStore.js";
 import { createMediaBrowser, type MediaBrowserApi, type MediaBrowserConfig } from "./menuMediaBrowser.js";
 import type { AvrContextRegistry } from "./avrContext.js";
@@ -90,8 +90,8 @@ export class DeezerMediaBrowser {
     this.browser.ingestListEntry(entityId, entry);
   }
 
-  resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined {
-    return this.browser.resolveMenuOption(mediaId, mediaType);
+  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined {
+    return this.browser.resolveMenuOption(entityId, mediaId, mediaType);
   }
 
   isMainMenuRequest(mediaId?: string, mediaType?: string): boolean {

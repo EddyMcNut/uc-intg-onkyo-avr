@@ -3,7 +3,9 @@ import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
 import { createServiceThumbnails } from "./serviceThumbnails.js";
 import { parseIndexedMenuEntry, getXmlOffset, parseXmlItems } from "./menuEntryParser.js";
-import { type MenuBrowseOption } from "./menuBrowseState.js";
+import { type MenuBrowseOption, type ResolvedMenuOption } from "./menuBrowseState.js";
+import { isBrowseServiceId } from "./browseServiceContract.js";
+import { pathMediaIdsOf, resolvePathMediaId, segmentsOf, type PathSegment } from "./titlePathIds.js";
 import { type MenuBrowseStore } from "./menuBrowseStore.js";
 
 const NOW_PLAYING_LABEL = "▶ Now Playing";
@@ -65,7 +67,7 @@ export type MediaBrowserApi = {
   ingestXmlEntries(entityId: string, xmlPayload: string): void;
   ingestListEntry(entityId: string, entry: string): void;
   browse(entityId: string, options: uc.BrowseOptions): Promise<uc.StatusCodes | uc.BrowseResult>;
-  resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined;
+  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined;
   isMainMenuRequest(mediaId?: string, mediaType?: string): boolean;
   isBackRequest(mediaId?: string, mediaType?: string): boolean;
 };
@@ -137,13 +139,38 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     store.addMenuOption(entityId, absoluteMenuIndex, title, contexts, { thumbnailResolver: getOrCreateThumbnail, clearOnLowIndex: false });
   }
 
-  function resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined {
+  // Where the AVR is in this service's menu (review item 15 C); undefined until it has shown a list of it.
+  function trackedPath(entityId: string): readonly PathSegment[] | undefined {
+    return isBrowseServiceId(cfg.mediaIdPrefix) ? contexts.forEntity(entityId)?.netPaths.path(cfg.mediaIdPrefix) : undefined;
+  }
+
+  function resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined {
     if (!mediaId) {
       return undefined;
     }
 
     if (mediaType !== undefined && mediaType !== cfg.rootType) {
       return undefined;
+    }
+
+    const options = store.listOptions(entityId, contexts);
+    const path = trackedPath(entityId);
+    const target = resolvePathMediaId(cfg.mediaIdPrefix, mediaId, path, options);
+    if (target?.kind === "current") {
+      return { menuIndex: 0, title: target.segment.title, mediaId, isBrowsable: true, segment: target.segment, isCurrentList: true };
+    }
+    if (target) {
+      if (target.mismatch) {
+        log.info(
+          "%s [%s] path id '%s' is not under the tracked path '%s': taking '%s' from the list shown",
+          logSource,
+          entityId,
+          mediaId,
+          (path ?? []).map((p) => p.title).join("/"),
+          target.option.title
+        );
+      }
+      return { ...target.option, segment: target.segment };
     }
 
     const match = mediaId.match(new RegExp(`^${cfg.mediaIdPrefixRegex}:menu:(\\d+)(?::(.+))?$`));
@@ -166,11 +193,13 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     }
 
     const title = decodedTitle || `Menu ${menuIndex}`;
+    const listed = options.find((item) => item.menuIndex === menuIndex);
     return {
       menuIndex,
       title,
       mediaId,
-      isBrowsable: !cfg.isTrackTitle(title)
+      isBrowsable: !cfg.isTrackTitle(title),
+      segment: listed ? segmentsOf(options).get(listed) : undefined
     };
   }
 
@@ -199,7 +228,7 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
       return uc.BrowseResult.fromPaging(createRootItem(entityId, options.paging), options.paging, totalCount);
     }
 
-    const option = resolveMenuOption(options.media_id, options.media_type);
+    const option = resolveMenuOption(entityId, options.media_id, options.media_type);
     if (!option) {
       return uc.StatusCodes.NotFound;
     }
@@ -207,10 +236,10 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     return uc.BrowseResult.fromPaging(createRootItem(entityId, options.paging), options.paging, totalCount);
   }
 
-  function createMenuItem(option: MenuBrowseOption, nowPlayingTitle: string): uc.BrowseMediaItem {
+  function createMenuItem(option: MenuBrowseOption, nowPlayingTitle: string, mediaId: string): uc.BrowseMediaItem {
     const isNowPlaying = !option.isBrowsable && nowPlayingTitle.length > 0 && cfg.titlesMatch(option.title, nowPlayingTitle);
 
-    return new uc.BrowseMediaItem(option.mediaId, option.title, {
+    return new uc.BrowseMediaItem(mediaId, option.title, {
       can_browse: option.isBrowsable,
       can_play: !option.isBrowsable,
       media_class: option.isBrowsable ? uc.KnownMediaClass.Directory : uc.KnownMediaClass.Track,
@@ -247,9 +276,9 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     // enough evidence that this is a post-playback root, so restore the same
     // Main Menu/Back navigation the user had before selecting the track.
     const showNavigationShortcuts = (browseState?.showMainMenuShortcut ?? false) || nowPlayingTitle.length > 0 || (browseState?.browseListFrozen ?? false);
-    const rootItems = showNavigationShortcuts
-      ? [createMainMenuItem(entityId), createBackItem(), ...options.map((option) => createMenuItem(option, nowPlayingTitle))]
-      : options.map((option) => createMenuItem(option, nowPlayingTitle));
+    const pathIds = pathMediaIdsOf(cfg.mediaIdPrefix, trackedPath(entityId), options);
+    const menuItems = options.map((option) => createMenuItem(option, nowPlayingTitle, pathIds.get(option) ?? option.mediaId));
+    const rootItems = showNavigationShortcuts ? [createMainMenuItem(entityId), createBackItem(), ...menuItems] : menuItems;
     const items = slicePagedItems(rootItems, paging);
 
     return new uc.BrowseMediaItem(cfg.rootId, cfg.rootLabel, {

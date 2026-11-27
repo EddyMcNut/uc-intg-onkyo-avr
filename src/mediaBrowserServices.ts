@@ -86,8 +86,8 @@ export class MediaBrowserServices {
     this.tidal.ingestListEntry(entityId, entry);
   }
 
-  resolveTidalMenuOption(mediaId?: string, mediaType?: string) {
-    return this.tidal.resolveMenuOption(mediaId, mediaType);
+  resolveTidalMenuOption(entityId: string, mediaId?: string, mediaType?: string) {
+    return this.tidal.resolveMenuOption(entityId, mediaId, mediaType);
   }
 
   isTidalMainMenuRequest(mediaId?: string, mediaType?: string): boolean {
@@ -110,8 +110,8 @@ export class MediaBrowserServices {
     this.deezer.ingestListEntry(entityId, entry);
   }
 
-  resolveDeezerMenuOption(mediaId?: string, mediaType?: string) {
-    return this.deezer.resolveMenuOption(mediaId, mediaType);
+  resolveDeezerMenuOption(entityId: string, mediaId?: string, mediaType?: string) {
+    return this.deezer.resolveMenuOption(entityId, mediaId, mediaType);
   }
 
   isDeezerMainMenuRequest(mediaId?: string, mediaType?: string): boolean {
@@ -134,8 +134,8 @@ export class MediaBrowserServices {
     this.musicServer.ingestListEntry(entityId, entry);
   }
 
-  resolveMusicServerMenuOption(mediaId?: string, mediaType?: string) {
-    return this.musicServer.resolveMenuOption(mediaId, mediaType);
+  resolveMusicServerMenuOption(entityId: string, mediaId?: string, mediaType?: string) {
+    return this.musicServer.resolveMenuOption(entityId, mediaId, mediaType);
   }
 
   isMusicServerMainMenuRequest(mediaId?: string, mediaType?: string): boolean {
@@ -167,10 +167,6 @@ export function isTuneInBackRequest(mediaId?: string, mediaType?: string): boole
   return idParsers.isTuneInBackRequest(mediaId, mediaType);
 }
 
-export function resolveTidalMenuOption(mediaId?: string, mediaType?: string) {
-  return idParsers.resolveTidalMenuOption(mediaId, mediaType);
-}
-
 export function isTidalMainMenuRequest(mediaId?: string, mediaType?: string): boolean {
   return idParsers.isTidalMainMenuRequest(mediaId, mediaType);
 }
@@ -179,20 +175,12 @@ export function isTidalBackRequest(mediaId?: string, mediaType?: string): boolea
   return idParsers.isTidalBackRequest(mediaId, mediaType);
 }
 
-export function resolveDeezerMenuOption(mediaId?: string, mediaType?: string) {
-  return idParsers.resolveDeezerMenuOption(mediaId, mediaType);
-}
-
 export function isDeezerMainMenuRequest(mediaId?: string, mediaType?: string): boolean {
   return idParsers.isDeezerMainMenuRequest(mediaId, mediaType);
 }
 
 export function isDeezerBackRequest(mediaId?: string, mediaType?: string): boolean {
   return idParsers.isDeezerBackRequest(mediaId, mediaType);
-}
-
-export function resolveMusicServerMenuOption(mediaId?: string, mediaType?: string) {
-  return idParsers.resolveMusicServerMenuOption(mediaId, mediaType);
 }
 
 export function isMusicServerMainMenuRequest(mediaId?: string, mediaType?: string): boolean {

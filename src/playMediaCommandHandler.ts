@@ -11,9 +11,6 @@ import {
   isDeezerMainMenuRequest,
   isMusicServerMainMenuRequest,
   isTuneInMenuRootRequest,
-  resolveDeezerMenuOption,
-  resolveMusicServerMenuOption,
-  resolveTidalMenuOption,
   resolveTuneInPreset,
   TIDAL_BACK_ID,
   TIDAL_ROOT_TYPE,
@@ -180,9 +177,9 @@ export class PlayMediaCommandHandler {
     const tidalMainMenu = isTidalMainMenuRequest(mediaId, mediaType);
     const deezerMainMenu = isDeezerMainMenuRequest(mediaId, mediaType);
     const musicServerMainMenu = isMusicServerMainMenuRequest(mediaId, mediaType);
-    const tidalOption = resolveTidalMenuOption(mediaId, mediaType);
-    const deezerOption = resolveDeezerMenuOption(mediaId, mediaType);
-    const musicServerOption = resolveMusicServerMenuOption(mediaId, mediaType);
+    const tidalOption = this.mediaServices.resolveTidalMenuOption(entityId, mediaId, mediaType);
+    const deezerOption = this.mediaServices.resolveDeezerMenuOption(entityId, mediaId, mediaType);
+    const musicServerOption = this.mediaServices.resolveMusicServerMenuOption(entityId, mediaId, mediaType);
     const tuneInBackRequest = isBackRequest(mediaId, mediaType, TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_TYPE);
     const tidalBackRequest = isBackRequest(mediaId, mediaType, TIDAL_BACK_ID, TIDAL_ROOT_TYPE);
     const deezerBackRequest = isBackRequest(mediaId, mediaType, DEEZER_BACK_ID, DEEZER_ROOT_TYPE);
@@ -320,6 +317,8 @@ export class PlayMediaCommandHandler {
     if (!activeOption || !activeServiceId || !activeService) {
       return uc.StatusCodes.NotFound;
     }
+    // A path id of the list the AVR shows itself (review item 15 C): nothing to select.
+    if (activeOption.isCurrentList) return uc.StatusCodes.Ok;
     const activeLabel = activeService.label;
     const activeStore = activeService.store;
 

@@ -1,3 +1,5 @@
+import type { PathSegment } from "./titlePathIds.js";
+
 export type MenuBrowseOption = {
   menuIndex: number;
   title: string;
@@ -6,6 +8,11 @@ export type MenuBrowseOption = {
   isBrowsable: boolean;
   hidden?: boolean;
 };
+
+// A menu option a media id resolved to. `mediaId` is the positional id (what the browse handlers pass on to
+// play_media, after they reset the list); `segment` is the option's title path segment; `isCurrentList` means the id
+// names the list the AVR shows itself (the Remote paging it), so there is nothing to select (review item 15 C).
+export type ResolvedMenuOption<TOption extends MenuBrowseOption = MenuBrowseOption> = TOption & { segment?: PathSegment; isCurrentList?: boolean };
 
 export type MenuBrowseState<TOption extends MenuBrowseOption> = {
   optionsByMenuIndex: Map<number, TOption>;

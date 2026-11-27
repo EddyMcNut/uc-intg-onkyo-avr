@@ -18,3 +18,16 @@ export function isBrowseServiceActive(source: string, subSource: string, service
 export function getBrowseServiceSelectSourceCommand(serviceId: BrowseServiceId): string {
   return `input-selector ${serviceId}`;
 }
+
+// The AVR's NET service code of each browse service (first two characters of NLT, and the NSV select value).
+const NET_SERVICE_CODES: Readonly<Record<BrowseServiceId, string>> = {
+  [TUNEIN_SERVICE_ID]: "0E",
+  [TIDAL_SERVICE_ID]: "1B",
+  [DEEZER_SERVICE_ID]: "12",
+  [MUSIC_SERVER_SERVICE_ID]: "00"
+};
+
+export function browseServiceOfNetCode(code: string): BrowseServiceId | undefined {
+  const upper = code.toUpperCase();
+  return BROWSE_SERVICE_IDS.find((id) => NET_SERVICE_CODES[id] === upper);
+}

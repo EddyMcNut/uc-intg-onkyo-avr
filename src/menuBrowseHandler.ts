@@ -1,14 +1,15 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
 import { MenuBrowseHandlerBase, type MenuSignatureItem } from "./menuBrowseHandlerBase.js";
-import type { MenuBrowseState, MenuBrowseOption } from "./menuBrowseState.js";
+import type { MenuBrowseState, MenuBrowseOption, ResolvedMenuOption } from "./menuBrowseState.js";
+import type { PathSegment } from "./titlePathIds.js";
 
 export type CmdHandlerFn = (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
 type RawSendFn = (cmd: string) => Promise<void>;
 
 export type BrowseFunction = (entityId: string, options: uc.BrowseOptions) => Promise<uc.StatusCodes | uc.BrowseResult>;
 export type RequestChecker = (mediaId?: string, mediaType?: string) => boolean;
-export type OptionResolver = (mediaId?: string, mediaType?: string) => { mediaId: string; isBrowsable: boolean } | undefined;
+export type OptionResolver = (entityId: string, mediaId?: string, mediaType?: string) => ResolvedMenuOption | undefined;
 export type StateResetter = (entityId: string) => void;
 export type BrowseStateGetter = (entityId: string) => MenuBrowseState<MenuBrowseOption> | null;
 export type MenuItemLister = (entityId: string) => MenuSignatureItem[];
@@ -23,6 +24,8 @@ export type MenuBrowseHandlerConfig = {
   isMainMenuRequest: RequestChecker;
   isBackRequest: RequestChecker;
   resolveMenuOption: OptionResolver;
+  // The integration opens a folder of the list shown: its title path segment names the next list (review item 15 C).
+  noteFolderOpened?: (entityId: string, segment: PathSegment) => void;
   resetState: StateResetter;
   getBrowseState: BrowseStateGetter;
   listMenuItems: MenuItemLister;
@@ -107,7 +110,7 @@ export function createMenuBrowseHandler(cfg: MenuBrowseHandlerConfig): MenuBrows
       const serviceIsActive = () => !cfg.isServiceActive || cfg.isServiceActive(entityId);
       const mainMenu = cfg.isMainMenuRequest(options.media_id, options.media_type);
       const backRequest = cfg.isBackRequest(options.media_id, options.media_type);
-      const selection = cfg.resolveMenuOption(options.media_id, options.media_type);
+      const selection = cfg.resolveMenuOption(entityId, options.media_id, options.media_type);
 
       const rootRequest = !options.media_id || options.media_id === cfg.rootId;
       if (rootRequest && !waitForMenuStableBeforeHarvest(entityId) && rawSend) {
@@ -243,6 +246,15 @@ export function createMenuBrowseHandler(cfg: MenuBrowseHandlerConfig): MenuBrows
         });
       }
 
+      // A path id of the list shown itself (the Remote paging it): nothing to select.
+      if (selection?.isCurrentList) {
+        return cfg.browseMedia(entityId, {
+          ...options,
+          media_id: cfg.rootId,
+          media_type: cfg.rootType
+        });
+      }
+
       if (selection && cmdHandler) {
         // A browsable selection creates a new AVR menu context. Invalidate
         // any background NLAL harvest belonging to the previous folder before
@@ -254,6 +266,8 @@ export function createMenuBrowseHandler(cfg: MenuBrowseHandlerConfig): MenuBrows
         if (browseState) browseState.showMainMenuShortcut = true;
 
         if ((options.paging?.offset ?? 0) === 0) {
+          if (selection.isBrowsable && selection.segment) cfg.noteFolderOpened?.(entityId, selection.segment);
+          // The positional id: the list was reset above, so a title path could not be found in it any more.
           await cmdHandler(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, {
             media_id: selection.mediaId,
             media_type: cfg.rootType

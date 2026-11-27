@@ -1,4 +1,4 @@
-import type { MenuBrowseOption } from "./menuBrowseState.js";
+import type { ResolvedMenuOption } from "./menuBrowseState.js";
 import { musicServerStore } from "./musicServerBrowserStore.js";
 import { createMediaBrowser, type MediaBrowserApi, type MediaBrowserConfig } from "./menuMediaBrowser.js";
 import type { AvrContextRegistry } from "./avrContext.js";
@@ -100,8 +100,8 @@ export class MusicServerMediaBrowser {
     this.browser.ingestXmlEntries(entityId, xmlPayload);
   }
 
-  resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined {
-    return this.browser.resolveMenuOption(mediaId, mediaType);
+  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined {
+    return this.browser.resolveMenuOption(entityId, mediaId, mediaType);
   }
 
   isMainMenuRequest(mediaId?: string, mediaType?: string): boolean {

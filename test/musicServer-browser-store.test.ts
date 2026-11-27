@@ -55,16 +55,16 @@ describe("MusicServerMediaBrowser", () => {
   it("resolveMenuOption returns undefined for non-matching media_id", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    expect(browser.resolveMenuOption(undefined)).toBeUndefined();
-    expect(browser.resolveMenuOption("no-match")).toBeUndefined();
-    expect(browser.resolveMenuOption("music-server:menu:abc")).toBeUndefined();
-    expect(browser.resolveMenuOption("music-server:menu:0")).toBeUndefined();
+    expect(browser.resolveMenuOption("MS 10.0.0.9 main", undefined)).toBeUndefined();
+    expect(browser.resolveMenuOption("MS 10.0.0.9 main", "no-match")).toBeUndefined();
+    expect(browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:abc")).toBeUndefined();
+    expect(browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:0")).toBeUndefined();
   });
 
   it("resolveMenuOption handles encoded title", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    const option = browser.resolveMenuOption("music-server:menu:5:Hello%20World", "music-server://menu");
+    const option = browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:5:Hello%20World", "music-server://menu");
     expect(option).toBeDefined();
     expect(option!.menuIndex).toBe(5);
     expect(option!.title).toBe("Hello World");
@@ -73,7 +73,7 @@ describe("MusicServerMediaBrowser", () => {
   it("resolveMenuOption handles invalid URI gracefully", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    const option = browser.resolveMenuOption("music-server:menu:3:%E0%80%80", "music-server://menu");
+    const option = browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:3:%E0%80%80", "music-server://menu");
     expect(option).toBeDefined();
     expect(option!.title).toBe("Menu 3");
   });
@@ -81,14 +81,14 @@ describe("MusicServerMediaBrowser", () => {
   it("resolveMenuOption rejects mismatched media_type", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    const option = browser.resolveMenuOption("music-server:menu:1", "wrong://type");
+    const option = browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:1", "wrong://type");
     expect(option).toBeUndefined();
   });
 
   it("resolveMenuOption without mediaType", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    const option = browser.resolveMenuOption("music-server:menu:1:Title");
+    const option = browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:1:Title");
     expect(option).toBeDefined();
     expect(option!.menuIndex).toBe(1);
     expect(option!.isBrowsable).toBe(true);
@@ -97,7 +97,7 @@ describe("MusicServerMediaBrowser", () => {
   it("resolveMenuOption detects track title as not browsable", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);
-    const option = browser.resolveMenuOption("music-server:menu:1:Song%20-%20Artist", "music-server://menu");
+    const option = browser.resolveMenuOption("MS 10.0.0.9 main", "music-server:menu:1:Song%20-%20Artist", "music-server://menu");
     expect(option).toBeDefined();
     expect(option!.isBrowsable).toBe(false);
   });
