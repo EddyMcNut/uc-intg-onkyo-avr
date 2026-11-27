@@ -45,12 +45,16 @@ export function normalizeTunerPresets(raw: AvrTunerPreset[]): AvrTunerPreset[] {
 // The presets collected for one physical AVR. One instance lives in that AVR's AvrContext (see avrContext.ts).
 export class TunerPresetStore {
   private presets: AvrTunerPreset[] = [];
+  // Every named slot, also the ones whose name repeats a lower slot (left out of `presets`): the AVR reports the slot
+  // it is on, e.g. STRKSTAD on FM (slot 40) while the option is DAB slot 22's (session 3, review item 27).
+  private namesBySlot = new Map<number, string>();
 
   // Store the presets collected for the AVR. Returns true when the effective list changed.
   set(presets: AvrTunerPreset[]): boolean {
     const normalized = normalizeTunerPresets(presets);
     const changed = JSON.stringify(normalized) !== JSON.stringify(this.presets);
     this.presets = normalized;
+    this.namesBySlot = new Map(presets.filter((p) => Number.isInteger(p.slot) && p.slot >= 1 && p.name.trim() !== "").map((p) => [p.slot, p.name.trim()]));
     return changed;
   }
 
@@ -78,12 +82,13 @@ export class TunerPresetStore {
 
   // The station name the AVR currently has selected for a slot, used to report state back.
   findNameBySlot(slot: number): string | undefined {
-    return this.presets.find((preset) => preset.slot === slot)?.name;
+    return this.namesBySlot.get(slot);
   }
 
   // Forget the collected presets, e.g. when the AVR stops answering with a preset list.
   clear(): void {
     this.presets = [];
+    this.namesBySlot.clear();
   }
 }
 

@@ -57,6 +57,16 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).findNameBySlot(27)).toBeUndefined();
   });
 
+  it("a slot whose name repeats a lower slot still reports that name (review item 27: STRKSTAD on DAB 22 and FM 40)", () => {
+    store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20")]);
+
+    expect(store(AVR).names()).toEqual(["STRKSTAD"]);
+    expect(store(AVR).findNameBySlot(40)).toBe("STRKSTAD");
+    expect(store(AVR).findNameBySlot(22)).toBe("STRKSTAD");
+    store(AVR).clear();
+    expect(store(AVR).findNameBySlot(40)).toBeUndefined();
+  });
+
   it("offers the station names alphabetically", () => {
     store(AVR).set([preset(1, "STRKSTAD", "1", "107.20"), preset(28, "R10 80s")]);
 

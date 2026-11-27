@@ -6,6 +6,10 @@ import type { ZoneAgnosticMediaStateStore } from "./zoneAgnosticMediaState.js";
 import type { EiscpDriver } from "./eiscp.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 
+// A tuned frequency as the display shows it, e.g. "89.7 FM", "630 AM", "107.20 MHz" (the format of a manually tuned
+// station is assumed: the recordings only show presets).
+export const looksLikeFrequency = (text: string): boolean => /^\s*\d{2,5}(?:[.,]\d+)?\s*(?:MHz|kHz|FM|AM)?\s*$/i.test(text);
+
 type FrontPanelRouterDeps = {
   avrContexts: AvrContextRegistry;
   driver: uc.IntegrationAPI;
@@ -50,10 +54,14 @@ export class ZoneAgnosticFrontPanelRouter {
           station: frontPanelText,
           artist: `${source.toUpperCase()} Radio`
         });
+        // On a preset the display cycles through RDS text ("STRKSTAD", "  JOUW", "STREEK-", blank; session 3), so
+        // text that is no preset name leaves the selection; only a frequency (manual tuning) clears it (item 27).
         const preset = this.deps.avrContexts.get(physicalAvrId).tunerPresets.findByName(frontPanelText);
-        this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-          [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
-        });
+        if (preset || looksLikeFrequency(frontPanelText)) {
+          this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
+            [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
+          });
+        }
         await this.deps.renderZoneMedia(zoneEntityId, true);
       }
     }

@@ -98,6 +98,36 @@ describe("TidalBrowseHandler", () => {
       expect(handler.harvestListItems).not.toHaveBeenCalled();
     });
 
+    it("a later page of the Back list does not send Back again (review item 25)", async () => {
+      mediaBrowser.isTidalBackRequest.mockReturnValue(true);
+
+      const result = await handler.browse(entityId, { media_id: "tidal:menu-back", media_type: "tidal://menu", paging: new uc.Paging(2, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tidalStore.resetTidalBrowseState).not.toHaveBeenCalled();
+      expect(handler.harvestListItems).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tidal:root", media_type: "tidal://menu", paging: expect.objectContaining({ offset: 20 }) }));
+      expect(result).toBe("browse-result");
+    });
+
+    it("page 1 of the Back list (explicit paging) still sends Back", async () => {
+      mediaBrowser.isTidalBackRequest.mockReturnValue(true);
+
+      await handler.browse(entityId, { media_id: "tidal:menu-back", media_type: "tidal://menu", paging: new uc.Paging(1, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).toHaveBeenCalledWith(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, { media_id: "tidal:menu-back", media_type: "tidal://menu" });
+    });
+
+    it("a later page of the Main Menu list does not navigate again (review item 25)", async () => {
+      mediaBrowser.isTidalMainMenuRequest.mockReturnValue(true);
+
+      await handler.browse(entityId, { media_id: "tidal:menu-main", media_type: "tidal://menu", paging: new uc.Paging(3, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tidalStore.resetTidalBrowseState).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tidal:root" }));
+    });
+
     it("updates browse list frozen and list mode when rawSend available", async () => {
       mediaBrowser.isTidalBackRequest.mockReturnValue(true);
       const browseState = { browseListFrozen: true, listModeActive: false };

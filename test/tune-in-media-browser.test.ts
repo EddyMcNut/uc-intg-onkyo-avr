@@ -19,6 +19,24 @@ describe("TuneInMediaBrowser branch coverage", () => {
     expect(browser.hasPresets(ENTITY)).toBe(true);
   });
 
+  it("stops taking in presets when the AVR leaves My Presets (review item 28)", () => {
+    const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });
+    const entity = "Tune28 10.0.0.28 main";
+    browser.setBrowseContext(entity, "My Presets");
+    browser.ingestXmlEntries(
+      entity,
+      '<items offset="0"><item title="828 | 4EVER49 Radio (Adult Hits)" iconid="2d" selectable="1" /><item title="538 Dance Department (Dance &amp; Electronic)" iconid="2d" selectable="1" /></items>'
+    );
+    expect(browser.getPresetCount(entity)).toBe(2);
+
+    // Session 3, 19:23: the full menu's location lists.
+    for (const title of ["TuneIn Radio", "By Location", "Europe"]) browser.setBrowseContext(entity, title);
+    browser.ingestListEntry(entity, "U0-Africa");
+    browser.ingestListEntry(entity, "U1-Austria");
+    browser.ingestXmlEntries(entity, '<items offset="0"><item title="Beat 102-103 102.0 (Top 40 &amp; Pop Music)" iconid="2d" selectable="1" /></items>');
+    expect(browser.getPresetCount(entity)).toBe(2);
+  });
+
   it("handles menu entries, exclusions and XML items", async () => {
     const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });
     browser.ingestMenuListEntry(ENTITY, "bad");

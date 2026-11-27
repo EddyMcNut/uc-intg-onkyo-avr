@@ -27,6 +27,9 @@ export type MenuBrowseState<TOption extends MenuBrowseOption> = {
   browseListFrozen: boolean;
   legacyServiceMenuActive: boolean;
   contextTitle: string;
+  // Indexes of AVR list items the browser does not show (excluded titles such as "Search", not selectable), so the
+  // count the Remote gets can leave them out of the AVR's total (review item 29).
+  skippedMenuIndexes: Set<number>;
 };
 
 export function createMenuBrowseState<TOption extends MenuBrowseOption>(): MenuBrowseState<TOption> {
@@ -46,7 +49,8 @@ export function createMenuBrowseState<TOption extends MenuBrowseOption>(): MenuB
     xmlResponseSequence: 0,
     browseListFrozen: false,
     legacyServiceMenuActive: false,
-    contextTitle: ""
+    contextTitle: "",
+    skippedMenuIndexes: new Set<number>()
   };
 }
 
@@ -63,6 +67,7 @@ export function upsertMenuOption<TOption extends MenuBrowseOption>(
 
   if (clearOnLowIndex && !state.harvestMode && menuIndex <= 1) {
     state.optionsByMenuIndex.clear();
+    state.skippedMenuIndexes.clear();
   }
 
   state.optionsByMenuIndex.set(menuIndex, createOption());
@@ -91,6 +96,7 @@ export function getContiguousMenuItemCount<TOption extends MenuBrowseOption>(sta
 
 export function resetMenuBrowseState<TOption extends MenuBrowseOption>(state: MenuBrowseState<TOption>): void {
   state.optionsByMenuIndex.clear();
+  state.skippedMenuIndexes.clear();
   state.thumbnailByTitle.clear();
   state.showMainMenuShortcut = false;
   state.traceNextSelectionAfterMainMenu = false;

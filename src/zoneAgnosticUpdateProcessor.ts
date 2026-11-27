@@ -231,11 +231,15 @@ export class ZoneAgnosticUpdateProcessor {
         station: stationName,
         artist: "DAB Radio"
       });
-      const physicalAvrId = this.getPhysicalAvrId(zoneEntityId);
-      const preset = this.avrContexts.get(physicalAvrId).tunerPresets.findByName(stationName);
-      this.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-        [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
-      });
+      // While tuning to a preset the AVR first sends an empty DSN, then the name (session 3): an empty DSN leaves the
+      // selection (review item 27); an unknown station name clears it.
+      if (stationName.trim() !== "") {
+        const physicalAvrId = this.getPhysicalAvrId(zoneEntityId);
+        const preset = this.avrContexts.get(physicalAvrId).tunerPresets.findByName(stationName);
+        this.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
+          [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
+        });
+      }
       await this.renderZoneMedia(zoneEntityId, true);
     }
 

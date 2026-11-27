@@ -171,6 +171,17 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
     const isRootRequest = !options.media_id || isExplicitMainMenuSelection;
     const menuDelay = this.getMenuDelay(entityId);
 
+    // The Remote pages a list with the id it was opened with. For Back and Main Menu, navigating (or reloading the
+    // root) again on a later page moves the AVR one more level (review item 25); the page comes from the list already
+    // loaded, as for a folder id.
+    if ((isBackRequest || isExplicitMainMenuSelection) && (options.paging?.offset ?? 0) > 0) {
+      return this.mediaBrowser.browseMedia(entityId, {
+        ...options,
+        media_id: TUNEIN_MENU_ROOT_ID,
+        media_type: TUNEIN_MENU_ROOT_TYPE
+      });
+    }
+
     if (isBackRequest && cmdHandler) {
       const menuDelay = this.getMenuDelay(entityId);
       log.info("%s [%s] sending TuneIn Back command to AVR", logSource, entityId);

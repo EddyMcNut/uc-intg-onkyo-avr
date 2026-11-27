@@ -184,6 +184,32 @@ it("IscpCommandParser emits NLT_CONTEXT for My Presets on NET source", async () 
   expect(result?.argument).toBe("My Presets");
 });
 
+// Review item 28: TuneIn list titles as the TX-RZ50 sent them in session 3 (service 0E).
+it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the playback screen or other services", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "tunein" });
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
+
+  for (const [nlt, title] of [
+    ["0E02000000100210FF0E00My Presets", "My Presets"],
+    ["0E02000000070210FF0E00By Location", "By Location"],
+    ["0E02000000310310FF0E00Europe", "Europe"],
+    ["0E020001009C0510FF0E00Dublin", "Dublin"],
+    ["0E04000000060410FF0E00Ireland", "Ireland"]
+  ]) {
+    const result = parser.parse("NLT", nlt);
+    expect(result?.command, nlt).toBe("NLT_CONTEXT");
+    expect(result?.argument, nlt).toBe(title);
+  }
+  expect(parser.parse("NLT", "0E22000000000001000E00")?.command).not.toBe("NLT_CONTEXT"); // playback screen, no title
+  expect(parser.parse("NLT", "0002000000040110040000Muziek")?.command).not.toBe("NLT_CONTEXT"); // Music Server
+});
+
 it("IscpCommandParser updates browse state from NLT headers per active subsource", async () => {
   const parserModule = await import("../src/eiscp-command-parser.js");
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };

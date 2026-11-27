@@ -117,6 +117,15 @@ describe("TuneInBrowseHandler", () => {
       expect(result).toBe(mediaBrowser.browseMedia.mock.results[0].value);
     });
 
+    it("a later page of the Back list does not send Back again (review item 25)", async () => {
+      await handler.browse(entityId, { media_id: "tunein:menu-back", media_type: "tunein://menu", paging: new uc.Paging(2, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tuneInStore.resetTuneInMenuBrowseState).not.toHaveBeenCalled();
+      expect(handler.harvestListItems).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tunein:root", paging: expect.objectContaining({ offset: 20 }) }));
+    });
+
     it("handles back request without rawSend", async () => {
       await handler.browse(
         entityId,
@@ -225,6 +234,16 @@ describe("TuneInBrowseHandler", () => {
       );
 
       expect(cmdHandler).toHaveBeenCalled();
+    });
+
+    it("a later page of the explicit main menu does not reload the root (review item 25)", async () => {
+      tuneInStore.getTuneInMenuBrowseState.mockReturnValue({ optionsByMenuIndex: new Map([[1, { title: "Item" }]]), showMainMenuShortcut: true, browseListFrozen: false });
+
+      await handler.browse(entityId, { media_id: "tunein:root", media_type: "tunein://menu", paging: new uc.Paging(2, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tuneInStore.resetTuneInMenuBrowseState).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tunein:root" }));
     });
 
     it("sets browseListFrozen to false on root request", async () => {

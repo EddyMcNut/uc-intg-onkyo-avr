@@ -11,9 +11,10 @@ export function createEiscpPacket(data: string): Buffer {
   return Buffer.concat([header, iscpMsg]);
 }
 
-// Fallback single-frame extraction: strips the 18-byte header prefix and the trailing "\r\n".
+// Fallback single-frame extraction: strips the 18-byte header prefix and the trailing "\r\n". Text is UTF-8 (as
+// the AVR sends it; see src/eiscp.ts).
 export function extractIscpMessage(packet: Buffer): string {
-  return packet.toString("ascii", 18, packet.length - 2);
+  return packet.toString("utf8", 18, packet.length - 2);
 }
 
 // Extract all ISCP messages from a buffer that may contain concatenated eISCP frames. Falls back to single-frame extraction.
@@ -30,7 +31,7 @@ export function extractAllIscpMessages(packet: Buffer): string[] {
       break;
     }
 
-    messages.push(packet.toString("ascii", offset + headerSize + 2, frameEnd - 2));
+    messages.push(packet.toString("utf8", offset + headerSize + 2, frameEnd - 2));
     offset = frameEnd;
   }
 

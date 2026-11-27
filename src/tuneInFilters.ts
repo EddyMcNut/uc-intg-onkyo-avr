@@ -1,11 +1,17 @@
 import { isNetworkServiceDisplayName } from "./networkServices.js";
 
+// TuneIn titles come as "<frequency> | <name (genre)>" ("828 | 4EVER49 Radio (Adult Hits)") and as "<name> |
+// (<genre>)" ("103.2 Dublin City FM | (Adult Hits)"). Drop the part before "|" only when it is a frequency;
+// otherwise keep the name: "<name> (<genre>)" (review item 26).
 export function normalizeTuneInLabel(label: string): string {
   const pipeIndex = label.indexOf("|");
   if (pipeIndex === -1) {
     return label.trim();
   }
-  return label.substring(pipeIndex + 1).trim();
+  const before = label.substring(0, pipeIndex).trim();
+  const after = label.substring(pipeIndex + 1).trim();
+  if (!before || /^\d+(?:[.,]\d+)?$/.test(before)) return after;
+  return after ? `${before} ${after}` : before;
 }
 
 // Returns the part before the first "|", or the full string if there is no pipe. Used to match NTI station names against preset entries.

@@ -98,9 +98,11 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     const xmlItems = parseXmlItems(xmlPayload);
     for (let i = 0; i < xmlItems.length; i++) {
       const item = xmlItems[i];
-      if (!item.title || !item.selectable) continue;
-      if (isExcludedTitle(item.title)) continue;
       const menuIndex = xmlOffset + i + 1;
+      if (!item.title || !item.selectable || isExcludedTitle(item.title)) {
+        browseState?.skippedMenuIndexes.add(menuIndex);
+        continue;
+      }
       // XML responses are explicit browse results. They must still populate
       // later pages after playback has frozen the now-playing decoration.
       store.addMenuOption(entityId, menuIndex, item.title, contexts, {
@@ -122,14 +124,14 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
       return;
     }
 
-    if (isExcludedTitle(title)) {
-      return;
-    }
-
     const browseState = store.getBrowseState(entityId, contexts);
     const cursorOffset = browseState?.nlsCursorOffset ?? 0;
     const windowStart = Math.max(0, cursorOffset - 9);
     const absoluteMenuIndex = windowStart + parsed.menuIndex + 1;
+    if (isExcludedTitle(title)) {
+      browseState?.skippedMenuIndexes.add(absoluteMenuIndex);
+      return;
+    }
     // Legacy NLS can arrive as several ten-line windows, each restarting at
     // U0. Do not clear the accumulated list when a later window starts.
     store.addMenuOption(entityId, absoluteMenuIndex, title, contexts, { thumbnailResolver: getOrCreateThumbnail, clearOnLowIndex: false });
@@ -186,7 +188,9 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     // NLT reports the complete AVR list size before NLAL pages arrive. Expose
     // that total to the remote so it requests subsequent pages instead of
     // treating the currently-ingested first page as the end of the list.
-    const listedTotal = Math.max(menuOptions.length, browseState?.totalListItemCount ?? 0);
+    // Items the browser leaves out (e.g. "Search") are not in the count (review item 29: Synology showed 5 items with
+    // count 6).
+    const listedTotal = Math.max(menuOptions.length, (browseState?.totalListItemCount ?? 0) - (browseState?.skippedMenuIndexes.size ?? 0));
     const showNavigationShortcuts = (browseState?.showMainMenuShortcut ?? false) || (browseState?.nowPlayingTitle ?? "").length > 0 || (browseState?.browseListFrozen ?? false);
     const totalCount = listedTotal + (showNavigationShortcuts ? 2 : 0);
     log.info("%s [%s] browse page=%d offset=%d limit=%d loaded=%d total=%d", logSource, entityId, options.paging.page, options.paging.offset, options.paging.limit, menuOptions.length, totalCount);

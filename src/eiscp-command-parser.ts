@@ -399,8 +399,10 @@ export class IscpCommandParser {
       }
     }
 
-    // The hex payload is followed by ASCII/UTF-8 title text. The text may be uppercase (e.g. "TIDAL"), so detect the first non-hex character instead of relying on title casing.
-    const asciiStart = value.search(/[^0-9A-Fa-f]/);
+    // The title follows the 22-character hex header (TX-RZ50: every NLT in sessions 1–3). Searching for the first
+    // non-hex character instead cut titles that start with A–F ("Deezer" → "zer", "Europe" → "urope", "By Location"
+    // → "y Location"; review item 28); that search stays only as the fallback for a shorter header.
+    const asciiStart = /^[0-9A-Fa-f]{22}/.test(value) ? 22 : value.search(/[^0-9A-Fa-f]/);
     if (asciiStart === -1) {
       return result;
     }
@@ -435,9 +437,12 @@ export class IscpCommandParser {
       }
     }
 
-    if (currentSource === "net" && text.toLowerCase() === "my presets") {
+    // TuneIn (service 0E): every list title is the presets store's context, so it captures stations only while the
+    // AVR shows My Presets. Only "My Presets" was passed on, so after My Presets the context stayed "my presets" and
+    // full-menu lists (continents, countries, stations) were taken in as presets (review item 28).
+    if (currentSource === "net" && (text.toLowerCase() === "my presets" || value.startsWith("0E"))) {
       result.command = "NLT_CONTEXT";
-      result.argument = "My Presets";
+      result.argument = text.toLowerCase() === "my presets" ? "My Presets" : text;
       return result;
     }
 

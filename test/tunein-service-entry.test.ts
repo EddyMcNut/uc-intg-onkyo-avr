@@ -119,3 +119,40 @@ describe("handleNlt confirms the service once", () => {
     expect(eiscp.raw).toHaveBeenCalledWith("NTCTOP");
   });
 });
+
+// Review item 27 (session 3, 19:07:00.406 and 19:07:09.267): after a DAB preset change the AVR first sends an empty DSN
+// while tuning, then the name; the empty one blanked the tuner preset selection.
+describe("handleDsn and the tuner preset selection (review item 27)", () => {
+  function dabProcessor() {
+    const state = new AvrStateManager();
+    const updates: [string, any][] = [];
+    const eiscp = { command: async () => undefined, raw: vi.fn(async () => undefined), eiscpConfig: { networkNavigationMode: "modern", netMenuDelay: 0, tuneinPresetPosition: 1 } };
+    const processor = new ZoneAgnosticUpdateProcessor(
+      { updateEntityAttributes: (id: string, attrs: any) => (updates.push([id, attrs]), true) } as any,
+      { ip: "192.168.2.103", albumArtURL: "na", avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", zone: "main" }] } as any,
+      eiscp as any,
+      state,
+      testAvrContexts,
+      testMediaBrowserServices,
+      testConfigStore
+    );
+    state.setPowerState(ENTITY, "on");
+    state.setSource(ENTITY, "dab");
+    testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets.set([{ slot: 21, name: "Sublime", band: "2", freq: "0" }]);
+    const presetUpdates = () => updates.filter(([id]) => id.endsWith("_tuner_presets")).map(([, a]) => a.current_option);
+    return { processor, presetUpdates };
+  }
+
+  it("an empty DSN leaves the selection, the name then sets it", async () => {
+    const { processor, presetUpdates } = dabProcessor();
+    await processor.handleDsn(ENTITY, "                ", "main");
+    await processor.handleDsn(ENTITY, "Sublime         ", "main");
+    expect(presetUpdates()).toEqual(["Sublime"]);
+  });
+
+  it("an unknown station name clears it (another station)", async () => {
+    const { processor, presetUpdates } = dabProcessor();
+    await processor.handleDsn(ENTITY, "Some Station", "main");
+    expect(presetUpdates()).toEqual([""]);
+  });
+});

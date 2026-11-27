@@ -66,6 +66,26 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
+  it("decodes UTF-8 text, also when a frame is split inside a character (review item 26)", async () => {
+    const frame = createEiscpPacket("NLSU0-RTÉ Radio 1 87.8 (US News)");
+    const split = frame.indexOf(0xc3) + 1; // between the two bytes of "É"
+    const { server, port } = await startServer((socket) => {
+      socket.write(frame.subarray(0, split));
+      setImmediate(() => socket.write(frame.subarray(split)));
+    });
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port }, testAvrContexts, testConfigStore);
+    const update = new Promise<unknown>((resolve) => driver.once("data", resolve));
+
+    await driver.connect();
+    await driver.waitForConnect(1000);
+    const text = JSON.stringify(await update);
+    expect(text).toContain("RTÉ Radio 1");
+    expect(text).not.toContain("RTC");
+
+    driver.disconnect();
+    await closeServer(server);
+  });
+
   it("shares one socket when connect is called concurrently", async () => {
     let connectionCount = 0;
     let accepted!: () => void;

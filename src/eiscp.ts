@@ -320,8 +320,9 @@ export class EiscpDriver extends EventEmitter {
             break;
           }
 
-          // Extract the complete ISC message (strip "!1" prefix and "\r\n" suffix).
-          const iscpMessage = this.tcpBuffer.toString("ascii", offset + headerSize + 2, frameEnd - 2);
+          // Extract the complete ISC message (strip "!1" prefix and "\r\n" suffix). The AVR sends text as UTF-8
+          // ("RTÉ Radio 1"); ascii decoding drops the high bit and turned "É" into "C" + a tab (review item 26).
+          const iscpMessage = this.tcpBuffer.toString("utf8", offset + headerSize + 2, frameEnd - 2);
           offset = frameEnd;
 
           let command = iscpMessage.slice(0, 3);

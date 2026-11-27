@@ -131,6 +131,41 @@ describe("MusicServerMediaBrowser", () => {
     expect(result).toBeDefined();
   });
 
+  // Review item 29, session 3 (19:11:14): the AVR's Synology list has 4 items, "Search" is not shown; the Remote got
+  // 5 items (2 navigation + 3) with count 6.
+  it("the count leaves out the items the browser does not show", async () => {
+    const store = await import("../src/musicServerBrowserStore.js");
+    const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
+    const browser = new MusicServerMediaBrowser(testAvrContexts);
+    const entity = "NXR-029 192.168.1.129 main";
+    const state = store.musicServerStore.getBrowseState(entity, testAvrContexts)!;
+    state.totalListItemCount = 4; // NLT0002000000040210040000Synology
+    state.showMainMenuShortcut = true;
+    browser.ingestXmlEntries(
+      entity,
+      '<items offset="0" totalitems="4" ><item icontype="F" iconid="29" title="Muziek" selectable="1" /><item icontype="F" iconid="29" title="Foto" selectable="1" /><item icontype="F" iconid="29" title="Video" selectable="1" /><item icontype="F" iconid="2b" title="Search" selectable="1" /></items>'
+    );
+
+    const result = (await browser.browse(entity, { media_id: "music-server:root", media_type: "music-server://menu", paging: new uc.Paging(1, 20) })) as uc.BrowseResult;
+
+    expect(result.media?.items?.map((i) => i.title)).toEqual(["Music Server Main Menu", "Back", "Muziek", "Foto", "Video"]);
+    expect(result.pagination.count).toBe(5);
+  });
+
+  it("the count keeps the AVR's total while later pages are still to come", async () => {
+    const store = await import("../src/musicServerBrowserStore.js");
+    const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
+    const browser = new MusicServerMediaBrowser(testAvrContexts);
+    const entity = "NXR-029b 192.168.1.130 main";
+    const state = store.musicServerStore.getBrowseState(entity, testAvrContexts)!;
+    state.totalListItemCount = 40;
+    browser.ingestXmlEntries(entity, '<items offset="0"><item title="A" selectable="1" /><item title="Search" selectable="1" /></items>');
+
+    const result = (await browser.browse(entity, { media_id: "music-server:root", media_type: "music-server://menu", paging: new uc.Paging(1, 20) })) as uc.BrowseResult;
+
+    expect(result.pagination.count).toBe(39);
+  });
+
   it("browse with empty media_id", async () => {
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");
     const browser = new MusicServerMediaBrowser(testAvrContexts);

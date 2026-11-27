@@ -180,3 +180,44 @@ it("handleMetadata returns early when argument is null", async () => {
 
   expect(deps.mediaStateStore.updateNowPlaying).not.toHaveBeenCalled();
 });
+
+// Review item 27 (session 3, 19:06:35): on an FM preset the display cycles through RDS text with the preset number
+// at the end ("STRKSTAD    40", "  JOUW      40", "            40"); the parser passes "STRKSTAD", "JOUW", "".
+describe("handleFld and the tuner preset selection on FM (review item 27)", () => {
+  async function fmRouter() {
+    const { ZoneAgnosticFrontPanelRouter } = (await import("../src/zoneAgnosticFrontPanelRouter.js")) as any;
+    const deps = makeDeps();
+    deps.state.getEntitiesByPhysicalAvrAndSource.mockImplementation((_id: string, source: string) => (source === "fm" ? ["M 1.2.3.4 main"] : []));
+    deps.avrContexts.get("M 1.2.3.4").tunerPresets.set([{ slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }]);
+    const presetUpdates = () => (deps.driver.updateEntityAttributes.mock.calls as any[][]).filter((call) => String(call[0]).endsWith("_tuner_presets")).map((call) => call[1].current_option);
+    return { router: new ZoneAgnosticFrontPanelRouter(deps), presetUpdates };
+  }
+
+  it("a preset name selects it", async () => {
+    const { router, presetUpdates } = await fmRouter();
+    await router.handleFld("M 1.2.3.4 main", "STRKSTAD", "main");
+    expect(presetUpdates()).toEqual(["STRKSTAD"]);
+  });
+
+  it("RDS text and a blank display leave the selection (they blanked it)", async () => {
+    const { router, presetUpdates } = await fmRouter();
+    await router.handleFld("M 1.2.3.4 main", "JOUW", "main");
+    await router.handleFld("M 1.2.3.4 main", "STREEK-", "main");
+    await router.handleFld("M 1.2.3.4 main", "", "main");
+    expect(presetUpdates()).toEqual([]);
+  });
+
+  it("a frequency (manual tuning) that is no preset clears it", async () => {
+    const { router, presetUpdates } = await fmRouter();
+    await router.handleFld("M 1.2.3.4 main", "87.50 MHz", "main");
+    expect(presetUpdates()).toEqual([""]);
+  });
+});
+
+describe("looksLikeFrequency", () => {
+  it("knows frequencies, not RDS text", async () => {
+    const { looksLikeFrequency } = await import("../src/zoneAgnosticFrontPanelRouter.js");
+    for (const f of ["89.7 FM", "630 AM", "107.20 MHz", "87,50"]) expect(looksLikeFrequency(f)).toBe(true);
+    for (const t of ["", "JOUW", "STRKSTAD", "-STAD", "100% NL"]) expect(looksLikeFrequency(t)).toBe(false);
+  });
+});
