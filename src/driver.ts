@@ -33,7 +33,7 @@ import SubscriptionHandler from "./subscriptionHandler.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, EiscpInstance, type AvrStateApi } from "./types.js";
 import { resolveAvrInfo, configPatchFor, type AvrInfoZoneResolution } from "./avrInfoResolver.js";
-import { tunerPresetCommandValue } from "./tunerPresetStore.js";
+import { tunerBandOfSource, tunerPresetCommandValue } from "./tunerPresetStore.js";
 import { AvrContextRegistry } from "./avrContext.js";
 import { readDriverMetadata } from "./driverMetadata.js";
 import { setZoneEntitiesAvailability } from "./entityAvailability.js";
@@ -262,7 +262,7 @@ export default class Driver {
   // Recall a tuner preset slot: the station name from the select entity is mapped back to the slot number the AVR reported it in, and sent as `PRS<slot in hex>`. The raw command is used on purpose: `PRS` is documented as "Preset No. 1-40 in hexadecimal", so the value has to be exactly that hex slot. Presets are a property of the AVR, not of a zone, so the command is sent for the main zone.
   private async sendTunerPreset(eiscp: EiscpInstance, avrEntry: string, _zone: string, option: string): Promise<void> {
     const physicalAVR = physicalAvrIdFromEntityId(avrEntry);
-    const preset = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets.findByName(option) : undefined;
+    const preset = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets.findByName(option, tunerBandOfSource(this.avrStateApi.getSource(avrEntry))) : undefined;
     if (!preset) {
       log.warn("%s Tuner preset '%s' is not one of the stations the AVR reported, nothing sent", logSource, option);
       throw new Error(`Unknown tuner preset: ${option}`);

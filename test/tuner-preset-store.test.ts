@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { normalizeTunerPresets, tunerPresetCommandValue, type AvrTunerPreset } from "../src/tunerPresetStore.js";
+import { normalizeTunerPresets, tunerBandOfSource, tunerPresetCommandValue, type AvrTunerPreset } from "../src/tunerPresetStore.js";
 import { AvrContextRegistry } from "../src/avrContext.js";
 
 const AVR = "TX-RZ50 1.2.3.4";
@@ -65,6 +65,28 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).findNameBySlot(22)).toBe("STRKSTAD");
     store(AVR).clear();
     expect(store(AVR).findNameBySlot(40)).toBeUndefined();
+  });
+
+  // Review item 27, Eddy 2026-11-27: on FM, "STRKSTAD" recalls FM slot 40, not DAB slot 22.
+  it("a name on several slots gives the slot on the current band, else the lowest slot", () => {
+    store(AVR).set([preset(40, "STRKSTAD", "1", "107.20"), preset(22, "STRKSTAD"), preset(5, "Veronica")]);
+
+    expect(store(AVR).findByName("STRKSTAD", tunerBandOfSource("fm"))?.slot).toBe(40);
+    expect(store(AVR).findByName("strkstad", tunerBandOfSource("dab"))?.slot).toBe(22);
+    expect(store(AVR).findByName("STRKSTAD")?.slot).toBe(22);
+    expect(store(AVR).findByName("STRKSTAD", tunerBandOfSource("net"))?.slot).toBe(22);
+    // A name only on another band is still recalled (the AVR switches to that band).
+    expect(store(AVR).findByName("Veronica", tunerBandOfSource("fm"))?.slot).toBe(5);
+    store(AVR).clear();
+    expect(store(AVR).findByName("STRKSTAD")).toBeUndefined();
+  });
+
+  it("maps the tuner inputs to their preset band", () => {
+    expect(tunerBandOfSource("fm")).toBe("1");
+    expect(tunerBandOfSource("AM")).toBe("1");
+    expect(tunerBandOfSource("dab")).toBe("2");
+    expect(tunerBandOfSource("net")).toBeUndefined();
+    expect(tunerBandOfSource(undefined)).toBeUndefined();
   });
 
   it("offers the station names alphabetically", () => {

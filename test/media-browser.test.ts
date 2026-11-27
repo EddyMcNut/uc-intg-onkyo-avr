@@ -1251,7 +1251,10 @@ it("CommandSender play_media: Back on the playback screen returns to the list, t
     async command() {}
     async raw(cmd: string) {
       rawCalls.push(cmd);
-      if (cmd === "NTCRETURN") context.netScreen = "list";
+      if (cmd === "NTCRETURN") {
+        context.netScreen = "list";
+        context.netHeaderCount += 1;
+      }
     }
   }
   const sender = new CommandSender(
@@ -1273,6 +1276,92 @@ it("CommandSender play_media: Back on the playback screen returns to the list, t
   rawCalls.length = 0; // on a list: one
   await sender.sharedCmdHandler({ id: entityId } as any, uc.MediaPlayerCommands.PlayMedia, { media_id: "tidal:menu-back", media_type: "tidal://menu" } as any);
   expect(rawCalls).toEqual(["NTCRETURN"]);
+});
+
+// Session-3 replay of B2, 19:20:52: the browser reopened after playback returns to the list played from; on the
+// playback screen that is one NTCRETURN (two went one level too far, and the next Back one more).
+it("CommandSender play_media: returning to the list after playback sends one NTCRETURN, also on the playback screen", async () => {
+  const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
+  const { avrStateManager } = await import("./helpers/avrState.js");
+  const entityId = "M 1.2.3.67 main";
+  const rawCalls: string[] = [];
+  const context = testAvrContexts.get("M 1.2.3.67");
+  class MockEiscp {
+    public connected = true;
+    async connect() {}
+    async waitForConnect() {}
+    async command() {}
+    async raw(cmd: string) {
+      rawCalls.push(cmd);
+      if (cmd === "NTCRETURN") {
+        context.netScreen = "list";
+        context.netHeaderCount += 1;
+      }
+    }
+  }
+  const sender = new CommandSender(
+    { updateEntityAttributes: () => true } as any,
+    { avrs: [{ model: "M", ip: "1.2.3.67", zone: "main", netMenuDelay: 0 }] } as any,
+    new MockEiscp(),
+    avrStateManager,
+    {} as any,
+    testAvrContexts,
+    testMediaBrowser(avrStateManager)
+  );
+  avrStateManager.setSource(entityId, "net");
+  avrStateManager.setSubSource(entityId, "music-server");
+
+  context.netScreen = "playback";
+  await sender.sharedCmdHandler({ id: entityId } as any, uc.MediaPlayerCommands.PlayMedia, {
+    media_id: "music-server:menu-back",
+    media_type: "music-server://menu",
+    return_to_list: true
+  } as any);
+  expect(rawCalls).toEqual(["NTCRETURN"]);
+});
+
+// Session-3 replay of B2, 19:24:11 (F4): the first NTCRETURN's list (Most Popular, layer 05) is not the one Back goes
+// to; the Back returns only once the next list's NLT is in, so the harvest asks for that list (Ireland, layer 04).
+it("CommandSender play_media: Back on the playback screen returns after the second list's NLT", async () => {
+  const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
+  const { avrStateManager } = await import("./helpers/avrState.js");
+  const entityId = "M 1.2.3.68 main";
+  const events: string[] = [];
+  const context = testAvrContexts.get("M 1.2.3.68");
+  let returns = 0;
+  class MockEiscp {
+    public connected = true;
+    async connect() {}
+    async waitForConnect() {}
+    async command() {}
+    async raw(cmd: string) {
+      events.push(cmd);
+      if (cmd !== "NTCRETURN") return;
+      returns += 1;
+      const layer = returns === 1 ? "list played from" : "parent list";
+      // The AVR answers ~130 ms later (session 3).
+      setTimeout(() => {
+        events.push(`NLT ${layer}`);
+        context.netScreen = "list";
+        context.netHeaderCount += 1;
+      }, 130);
+    }
+  }
+  const sender = new CommandSender(
+    { updateEntityAttributes: () => true } as any,
+    { avrs: [{ model: "M", ip: "1.2.3.68", zone: "main", netMenuDelay: 100 }] } as any,
+    new MockEiscp(),
+    avrStateManager,
+    {} as any,
+    testAvrContexts,
+    testMediaBrowser(avrStateManager)
+  );
+  avrStateManager.setSource(entityId, "net");
+  avrStateManager.setSubSource(entityId, "tunein");
+
+  context.netScreen = "playback";
+  await sender.sharedCmdHandler({ id: entityId } as any, uc.MediaPlayerCommands.PlayMedia, { media_id: "tunein:menu-back", media_type: "tunein://menu" } as any);
+  expect(events).toEqual(["NTCRETURN", "NLT list played from", "NTCRETURN", "NLT parent list"]);
 });
 
 it("CommandSender play_media routes TuneIn Back option to RETURN", async () => {

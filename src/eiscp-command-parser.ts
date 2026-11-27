@@ -388,7 +388,10 @@ export class IscpCommandParser {
     const entityId = this.getEntityId(result.zone);
 
     const context = this.avrContexts.forEntity(entityId);
-    if (context && /^[0-9A-Fa-f]{2}[0-9]/.test(value)) context.netScreen = value[2] === "2" ? "playback" : "list";
+    if (context && /^[0-9A-Fa-f]{2}[0-9]/.test(value)) {
+      context.netScreen = value[2] === "2" ? "playback" : "list";
+      context.netHeaderCount += 1;
+    }
 
     if (value.length >= 12) {
       const cursorHex = value.substring(4, 8);

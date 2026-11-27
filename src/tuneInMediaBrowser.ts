@@ -115,7 +115,7 @@ export class TuneInMediaBrowser {
 
     const rawTitle = parsed.rawTitle;
     const title = normalizeTuneInLabel(rawTitle);
-    if (!title || TUNEIN_EXCLUDED_MENU_TITLES.has(title.toLowerCase())) {
+    if (!title) {
       return;
     }
 
@@ -130,7 +130,11 @@ export class TuneInMediaBrowser {
 
     const isStationLike = title.includes("|") || /\(.+\)/.test(title);
     const isBrowsable = looksLikeTuneInDirectory(title) || !isStationLike;
-    addTuneInMenuOption(entityId, absoluteMenuIndex, title, isBrowsable, this.avrContexts, { thumbnailResolver: getOrCreateTuneInThumbnail });
+    // An excluded row ("All Stations", "Search", …) is kept hidden, as from the XML list, not dropped: the first row
+    // (index 1) starts a fresh list, so dropping it kept the previous list's rows (session-3 replay of B2, legacy: Back
+    // after Today FM showed Ireland's rows over Most Popular's, "RTÉ Radio 1" at index 1 where "All Stations" is).
+    const hidden = TUNEIN_EXCLUDED_MENU_TITLES.has(title.toLowerCase());
+    addTuneInMenuOption(entityId, absoluteMenuIndex, title, isBrowsable, this.avrContexts, { thumbnailResolver: getOrCreateTuneInThumbnail, hidden });
   }
 
   ingestMenuXmlEntries(entityId: string, xmlPayload: string): void {

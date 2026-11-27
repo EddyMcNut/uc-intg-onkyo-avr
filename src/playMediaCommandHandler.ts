@@ -51,6 +51,9 @@ export type PlayMediaCommandContext = {
   netMenuDelay?: number;
   networkNavigationMode?: NetworkNavigationMode;
   tuneinPresetPosition?: number;
+  // With a Back id: only return from the playback screen to the list played from (the browser reopened after
+  // playback shows that list), not a Back from the list the browser shows.
+  returnToList?: boolean;
   setZonePrefix: ZonePrefixFn;
 };
 
@@ -108,13 +111,28 @@ export class PlayMediaCommandHandler {
   // 15 B2; sessions 1–3: NTCRETURN on the playback screen → that list, 24 of 24; the real AVR showed it ~145 ms
   // later). So first go back to that list, which is the one the browser still shows. NTCLIST is not used: on a list it
   // switches to the playback screen, and the select after it selected nothing (session-3 finding 4).
-  private async leavePlaybackScreen(entityId: string, timeoutMs: number): Promise<void> {
+  // Returns true when it sent NTCRETURN.
+  private async leavePlaybackScreen(entityId: string, timeoutMs: number): Promise<boolean> {
     const context = this.avrContexts.forEntity(entityId);
-    if (context?.netScreen !== "playback") return;
+    if (context?.netScreen !== "playback") return false;
     log.info("%s [%s] AVR shows the playback screen: NTCRETURN to the list first", logSource, entityId);
     await this.eiscp.raw("NTCRETURN");
     const deadline = Date.now() + Math.max(500, timeoutMs);
     while (context.netScreen === "playback" && Date.now() < deadline) await delay(20);
+    return true;
+  }
+
+  // Back from the list played from. The browse state was reset before the Back, so the list in between (the one the
+  // first NTCRETURN returned to) filled it; wait for the next list's NLT, or the harvest asks the AVR for the list in
+  // between (session-3 replay of B2, 19:24:11: NLAL for layer 05 after the AVR was on layer 04 → E000, an empty
+  // Ireland list).
+  private async backFromListPlayedFrom(entityId: string, timeoutMs: number): Promise<void> {
+    const context = this.avrContexts.forEntity(entityId);
+    const headersBefore = context?.netHeaderCount ?? 0;
+    await this.eiscp.raw("NTCRETURN");
+    if (!context) return;
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (context.netHeaderCount === headersBefore && Date.now() < deadline) await delay(20);
   }
 
   private async selectBrowseService(
@@ -191,9 +209,15 @@ export class PlayMediaCommandHandler {
     }
 
     if (tuneInBackRequest || tidalBackRequest || deezerBackRequest || musicServerBackRequest) {
+      if (context.returnToList) {
+        // One NTCRETURN, as before B2: a second one went one level too far (session-3 replay of B2, 19:20:52: the
+        // browser reopened after skip-back on a Music Server track, then Back went to the 1781 artists' parent).
+        await this.eiscp.raw("NTCRETURN");
+        return uc.StatusCodes.Ok;
+      }
       // The browser shows the list played from; on the playback screen the first Back would only return to it.
-      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
-      await this.eiscp.raw("NTCRETURN");
+      if (await this.leavePlaybackScreen(entityId, netMenuDelay * 4)) await this.backFromListPlayedFrom(entityId, netMenuDelay * 4);
+      else await this.eiscp.raw("NTCRETURN");
       return uc.StatusCodes.Ok;
     }
 

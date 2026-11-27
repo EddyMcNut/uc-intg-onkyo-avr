@@ -8,6 +8,8 @@
 // The list is deliberately not persisted: the AVR is asked again on every NRI reply, so a station
 // renamed or deleted on the device is reflected without a config change.
 
+import { PRESET_BAND_DAB, PRESET_BAND_FM } from "./avrInfoStore.js";
+
 // One stored tuner preset, as reported by the AVR.
 export type AvrTunerPreset = {
   // 1-based slot number on the AVR, which is what `PRS` recalls.
@@ -48,13 +50,24 @@ export class TunerPresetStore {
   // Every named slot, also the ones whose name repeats a lower slot (left out of `presets`): the AVR reports the slot
   // it is on, e.g. STRKSTAD on FM (slot 40) while the option is DAB slot 22's (session 3, review item 27).
   private namesBySlot = new Map<number, string>();
+  // Every named slot per lower-case station name, in slot order: a name on several slots (STRKSTAD: DAB 22, FM 40)
+  // is recalled on the slot of the current band (review item 27, Eddy 2026-11-27).
+  private slotsByName = new Map<string, AvrTunerPreset[]>();
 
   // Store the presets collected for the AVR. Returns true when the effective list changed.
   set(presets: AvrTunerPreset[]): boolean {
     const normalized = normalizeTunerPresets(presets);
     const changed = JSON.stringify(normalized) !== JSON.stringify(this.presets);
     this.presets = normalized;
-    this.namesBySlot = new Map(presets.filter((p) => Number.isInteger(p.slot) && p.slot >= 1 && p.name.trim() !== "").map((p) => [p.slot, p.name.trim()]));
+    const named = presets.filter((p) => Number.isInteger(p.slot) && p.slot >= 1 && p.name.trim() !== "").sort((a, b) => a.slot - b.slot);
+    this.namesBySlot = new Map(named.map((p) => [p.slot, p.name.trim()]));
+    this.slotsByName = new Map();
+    for (const p of named) {
+      const key = p.name.trim().toLowerCase();
+      const slots = this.slotsByName.get(key) ?? [];
+      slots.push({ slot: p.slot, name: p.name.trim(), band: p.band, freq: p.freq });
+      this.slotsByName.set(key, slots);
+    }
     return changed;
   }
 
@@ -74,10 +87,11 @@ export class TunerPresetStore {
     return this.presets.length > 0;
   }
 
-  // The stored preset for a station name, used to turn a selection back into a slot number.
-  findByName(name: string): AvrTunerPreset | undefined {
-    const wanted = name.trim().toLowerCase();
-    return this.presets.find((preset) => preset.name.toLowerCase() === wanted);
+  // The stored preset for a station name, used to turn a selection back into a slot number. With `band` (the band of
+  // the current input), a name on several slots gives the slot on that band; otherwise the lowest slot.
+  findByName(name: string, band?: string): AvrTunerPreset | undefined {
+    const slots = this.slotsByName.get(name.trim().toLowerCase()) ?? [];
+    return (band !== undefined ? slots.find((preset) => preset.band === band) : undefined) ?? slots[0];
   }
 
   // The station name the AVR currently has selected for a slot, used to report state back.
@@ -89,10 +103,24 @@ export class TunerPresetStore {
   clear(): void {
     this.presets = [];
     this.namesBySlot.clear();
+    this.slotsByName.clear();
   }
 }
 
 // `PRS` value for a slot: the slot number in upper case hex, zero padded to two characters.
 export function tunerPresetCommandValue(slot: number): string {
   return Math.trunc(slot).toString(16).toUpperCase().padStart(2, "0");
+}
+
+// Preset band of a tuner input (the canonical source name), undefined for any other input.
+export function tunerBandOfSource(source: string | undefined): string | undefined {
+  switch (source?.toLowerCase()) {
+    case "fm":
+    case "am":
+      return PRESET_BAND_FM;
+    case "dab":
+      return PRESET_BAND_DAB;
+    default:
+      return undefined;
+  }
 }

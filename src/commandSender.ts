@@ -273,6 +273,7 @@ export class CommandSender {
           netMenuDelay: targetAvr.netMenuDelay,
           networkNavigationMode: targetAvr.networkNavigationMode,
           tuneinPresetPosition: targetAvr.tuneinPresetPosition,
+          returnToList: params?.return_to_list === true,
           setZonePrefix: sz
         });
         return status;

@@ -37,6 +37,26 @@ describe("TuneInMediaBrowser branch coverage", () => {
     expect(browser.getPresetCount(entity)).toBe(2);
   });
 
+  // Session-3 replay of B2 (legacy): Back after Today FM returns to Most Popular, then to Ireland, whose first row
+  // ("All Stations") is not shown; it must still start a fresh list, or Most Popular's rows stay under Ireland's.
+  it("an excluded first NLS row still starts a fresh list (legacy)", async () => {
+    const { listTuneInMenuOptions } = await import("../src/tuneInMenuStore.js");
+    const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });
+    const entity = "TuneB2 10.0.0.52 main";
+    const mostPopular = [
+      "RTÉ Radio 1 87.8 (US News)",
+      "Today FM 101 (Entertainment)",
+      "Newstalk 106 (News)",
+      "RTÉ 2FM 90.4 (Top 40 & Pop Music)",
+      "Ireland's Classic Hits 94.9 (80's)",
+      "Midwest Radio 96.1 (Irish Music)"
+    ];
+    mostPopular.forEach((title, i) => browser.ingestMenuListEntry(entity, `U${i}-${title}`));
+    ["All Stations", "Most Popular", "By Genre", "Find by Name", "Dublin"].forEach((title, i) => browser.ingestMenuListEntry(entity, `U${i}-${title}`));
+
+    expect(listTuneInMenuOptions(entity, testAvrContexts).map((o) => `${o.menuIndex}:${o.title}`)).toEqual(["2:Most Popular", "3:By Genre", "4:Find by Name", "5:Dublin"]);
+  });
+
   it("handles menu entries, exclusions and XML items", async () => {
     const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });
     browser.ingestMenuListEntry(ENTITY, "bad");

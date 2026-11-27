@@ -122,6 +122,40 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
+  // Replay b2c, run 2 (20:23:02): the select waited in the send queue while the page arrived; queued after the page
+  // request, it still makes that page stale.
+  it("drops a list page that arrives while the navigation waits in the send queue (review item 15 B1)", async () => {
+    const { server, port } = await startServer((socket) => {
+      socket.on("data", (data: Buffer) => {
+        const seq = /NLAL(\w{4})/.exec(data.toString("utf8"))?.[1];
+        if (seq)
+          setTimeout(
+            () =>
+              socket.write(
+                createEiscpPacket(
+                  `NLAX${seq}S000<?xml version="1.0" encoding="utf-8"?><response status="ok"><items offset="0" totalitems="1" ><item iconid="29" title="T.I." selectable="1" /></items></response>`
+                )
+              ),
+            20
+          );
+      });
+    });
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port }, testAvrContexts, testConfigStore);
+    const seen: string[] = [];
+    driver.on("data", (d: unknown) => seen.push(JSON.stringify(d)));
+
+    await driver.connect();
+    await driver.waitForConnect(1000);
+    const page = driver.raw("NLAL01180405F00014"); // written now; answered 20 ms later
+    const select = driver.raw("NLAI01001D----"); // queued now; written after the send pacing (100 ms)
+    await Promise.all([page, select]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(seen.some((d) => d.includes("T.I."))).toBe(false);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
   it("shares one socket when connect is called concurrently", async () => {
     let connectionCount = 0;
     let accepted!: () => void;

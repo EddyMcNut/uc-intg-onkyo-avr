@@ -123,7 +123,8 @@ export function createMenuBrowseHandler(cfg: MenuBrowseHandlerConfig): MenuBrows
           log.info("%s [%s] returning to %s XML browse context after playback", logSource, entityId, cfg.providerLabel);
           await cmdHandler(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, {
             media_id: cfg.backId,
-            media_type: cfg.rootType
+            media_type: cfg.rootType,
+            return_to_list: true
           });
           await this.waitForListMetadata(entityId, this.getMenuDelay(entityId));
           await this.harvestListItems(entityId, rawSend);

@@ -51,6 +51,7 @@ const h = vi.hoisted(() => {
     },
     mockAvrStateApi: {
       getAudioFormat: vi.fn(() => "unknown"),
+      getSource: vi.fn(() => "unknown"),
       isEntityOn: vi.fn(() => true)
     },
     mockEntityRegistrar: {
@@ -934,6 +935,25 @@ describe("OnkyoDriver", () => {
 
       expect(raw).toHaveBeenCalledWith("PRS0C");
       expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", "driver:", "TX-RZ50_1.2.3.4", "NPO FunX", 12, "2", "0C");
+    });
+
+    it("sends the slot on the current band for a station on several slots (review item 27)", async () => {
+      const driver = await createDriverWithPresets();
+      const raw = vi.fn().mockResolvedValue(undefined);
+      (driver as any).avrContexts.get("TX-RZ50_1.2.3.4").tunerPresets.set([
+        { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+        { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+      ]);
+      const getSource = vi.spyOn((driver as any).avrStateApi, "getSource");
+
+      getSource.mockReturnValue("fm");
+      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD");
+      expect(raw).toHaveBeenLastCalledWith("PRS28");
+
+      getSource.mockReturnValue("dab");
+      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD");
+      expect(raw).toHaveBeenLastCalledWith("PRS16");
+      expect(getSource).toHaveBeenCalledWith("TX-RZ50_1.2.3.4_main");
     });
 
     it("does not send anything for a station the AVR never reported", async () => {

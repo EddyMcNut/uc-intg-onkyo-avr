@@ -393,13 +393,13 @@ export class EiscpDriver extends EventEmitter {
   private enqueueSend(data: string | string[]): Promise<void> {
     const prevQueue = this.sendQueue;
     this.pendingSendCount++;
+    for (const cmd of typeof data === "string" ? [data] : data) this.listRequests.noteQueued(cmd.replace(/^![0-9a-zA-Z]/, ""));
     const task = (async () => {
       try {
         await prevQueue;
         if (this.isConnected && this.eiscp) {
           for (const cmd of typeof data === "string" ? [data] : data) {
             this.eiscp.write(createEiscpPacket(cmd));
-            this.listRequests.noteSent(cmd.replace(/^![0-9a-zA-Z]/, ""));
           }
           this.lastSendTime = Date.now();
           await delay(this.config.sendDelay! ?? DEFAULT_QUEUE_THRESHOLD);
