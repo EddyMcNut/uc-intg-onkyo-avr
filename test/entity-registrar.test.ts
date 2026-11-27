@@ -27,6 +27,7 @@ it("EntityRegistrar builds entities correctly", async () => {
     const mp = registrar.createMediaPlayerEntity(avrEntry, 80, async () => {});
     expect(mp).toBeTruthy();
     expect((mp as any).options?.volume_steps).toBe(80);
+    expect((mp as any).options?.stable_id_support).toBe(1); // browse always returns title-path ids
     expect(Array.isArray((mp as any).options?.simple_commands)).toBe(true);
     expect((mp as any).options?.simple_commands.length > 0).toBe(true);
     expect((mp as any).name?.en).toBe("Model_192.168.1.2_main");

@@ -38,7 +38,7 @@ describe("tuneInBrowserStore", () => {
     expect(state.captureMyPresets).toBe(true);
   });
 
-  it("setTuneInBrowseContextState keeps the presets when My Presets is entered again (review item 28)", () => {
+  it("setTuneInBrowseContextState keeps the presets when My Presets is entered again", () => {
     const id = "D 1.2.3.4 main";
     const state = store.getTuneInBrowseState(id);
     state.presetsByMenuIndex.set(1, { presetIndex: 1 } as any);

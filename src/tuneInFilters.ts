@@ -2,7 +2,7 @@ import { isNetworkServiceDisplayName } from "./networkServices.js";
 
 // TuneIn titles come as "<frequency> | <name (genre)>" ("828 | 4EVER49 Radio (Adult Hits)") and as "<name> |
 // (<genre>)" ("103.2 Dublin City FM | (Adult Hits)"). Drop the part before "|" only when it is a frequency;
-// otherwise keep the name: "<name> (<genre>)" (review item 26).
+// otherwise keep the name: "<name> (<genre>)".
 export function normalizeTuneInLabel(label: string): string {
   const pipeIndex = label.indexOf("|");
   if (pipeIndex === -1) {

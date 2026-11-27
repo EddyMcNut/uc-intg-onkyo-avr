@@ -24,7 +24,7 @@ export type MenuBrowseHandlerConfig = {
   isMainMenuRequest: RequestChecker;
   isBackRequest: RequestChecker;
   resolveMenuOption: OptionResolver;
-  // The integration opens a folder of the list shown: its title path segment names the next list (review item 15 C).
+  // The integration opens a folder of the list shown: its title path segment names the next list (titlePathIds.ts).
   noteFolderOpened?: (entityId: string, segment: PathSegment) => void;
   resetState: StateResetter;
   getBrowseState: BrowseStateGetter;
@@ -161,7 +161,7 @@ export function createMenuBrowseHandler(cfg: MenuBrowseHandlerConfig): MenuBrows
       }
 
       // The Remote pages a list with the id it was opened with. For Back and Main Menu, navigating again on a later
-      // page moves the AVR one more level (review item 25); the page comes from the list already loaded, as for a
+      // page moves the AVR one more level; the page comes from the list already loaded, as for a
       // folder id.
       if ((backRequest || mainMenu) && (options.paging?.offset ?? 0) > 0) {
         return cfg.browseMedia(entityId, {

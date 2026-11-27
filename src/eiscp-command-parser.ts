@@ -406,9 +406,9 @@ export class IscpCommandParser {
       }
     }
 
-    // The title follows the 22-character hex header (TX-RZ50: every NLT in sessions 1–3). Searching for the first
-    // non-hex character instead cut titles that start with A–F ("Deezer" → "zer", "Europe" → "urope", "By Location"
-    // → "y Location"; review item 28); that search stays only as the fallback for a shorter header.
+    // The title follows the 22-character hex header (TX-RZ50: every NLT observed). Searching for the first non-hex
+    // character instead cut titles that start with A–F ("Deezer" → "zer", "Europe" → "urope", "By Location" →
+    // "y Location"); that search stays only as the fallback for a shorter header.
     const asciiStart = /^[0-9A-Fa-f]{22}/.test(value) ? 22 : value.search(/[^0-9A-Fa-f]/);
     if (asciiStart === -1) {
       return result;
@@ -422,7 +422,7 @@ export class IscpCommandParser {
       return result;
     }
 
-    // The list's place in its service's menu (review item 15 C): layer 01 is the service's root list.
+    // The list's place in its service's menu, for the title-path media ids: layer 01 is the service's root list.
     const pathService = browseServiceOfNetCode(value.substring(0, 2));
     if (context && pathService && value[2] !== "2" && /^[0-9A-Fa-f]{2}$/.test(value.substring(12, 14))) {
       context.netPaths.onListHeader(pathService, parseInt(value.substring(12, 14), 16), text);
@@ -452,7 +452,7 @@ export class IscpCommandParser {
 
     // TuneIn (service 0E): every list title is the presets store's context, so it captures stations only while the
     // AVR shows My Presets. Only "My Presets" was passed on, so after My Presets the context stayed "my presets" and
-    // full-menu lists (continents, countries, stations) were taken in as presets (review item 28).
+    // full-menu lists (continents, countries, stations) were taken in as presets.
     if (currentSource === "net" && (text.toLowerCase() === "my presets" || value.startsWith("0E"))) {
       result.command = "NLT_CONTEXT";
       result.argument = text.toLowerCase() === "my presets" ? "My Presets" : text;

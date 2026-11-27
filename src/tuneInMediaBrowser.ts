@@ -134,8 +134,8 @@ export class TuneInMediaBrowser {
     const isStationLike = title.includes("|") || /\(.+\)/.test(title);
     const isBrowsable = looksLikeTuneInDirectory(title) || !isStationLike;
     // An excluded row ("All Stations", "Search", …) is kept hidden, as from the XML list, not dropped: the first row
-    // (index 1) starts a fresh list, so dropping it kept the previous list's rows (session-3 replay of B2, legacy: Back
-    // after Today FM showed Ireland's rows over Most Popular's, "RTÉ Radio 1" at index 1 where "All Stations" is).
+    // (index 1) starts a fresh list, so dropping it kept the previous list's rows (a country list showed under its
+    // first rows the stations of the list before it, a station at index 1 where "All Stations" is).
     const hidden = TUNEIN_EXCLUDED_MENU_TITLES.has(title.toLowerCase());
     addTuneInMenuOption(entityId, absoluteMenuIndex, title, isBrowsable, this.avrContexts, { thumbnailResolver: getOrCreateTuneInThumbnail, hidden });
   }
@@ -249,7 +249,7 @@ export class TuneInMediaBrowser {
     return this.isMediaRequest(mediaId, mediaType, TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_TYPE);
   }
 
-  // Where the AVR is in TuneIn's full menu (review item 15 C); undefined until it has shown a TuneIn list.
+  // Where the AVR is in TuneIn's full menu (for title-path ids); undefined until it has shown a TuneIn list.
   private trackedPath(entityId: string): readonly PathSegment[] | undefined {
     return this.avrContexts.forEntity(entityId)?.netPaths.path(TUNEIN_SERVICE_ID);
   }

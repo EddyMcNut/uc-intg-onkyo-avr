@@ -66,7 +66,7 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
-  it("decodes UTF-8 text, also when a frame is split inside a character (review item 26)", async () => {
+  it("decodes UTF-8 text, also when a frame is split inside a character", async () => {
     const frame = createEiscpPacket("NLSU0-RTÉ Radio 1 87.8 (US News)");
     const split = frame.indexOf(0xc3) + 1; // between the two bytes of "É"
     const { server, port } = await startServer((socket) => {
@@ -86,7 +86,7 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
-  it("drops a list page that the AVR answers after a navigation (review item 15 B1)", async () => {
+  it("drops a list page that the AVR answers after a navigation", async () => {
     const pageFor = (seq: string, title: string) =>
       createEiscpPacket(
         `NLAX${seq}S000<?xml version="1.0" encoding="utf-8"?><response status="ok"><items offset="0" totalitems="1" ><item iconid="29" title="${title}" selectable="1" /></items></response>`
@@ -122,9 +122,9 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
-  // Replay b2c, run 2 (20:23:02): the select waited in the send queue while the page arrived; queued after the page
-  // request, it still makes that page stale.
-  it("drops a list page that arrives while the navigation waits in the send queue (review item 15 B1)", async () => {
+  // The select can wait in the send queue (~50 ms) while the page arrives; queued after the page request, it still
+  // makes that page stale.
+  it("drops a list page that arrives while the navigation waits in the send queue", async () => {
     const { server, port } = await startServer((socket) => {
       socket.on("data", (data: Buffer) => {
         const seq = /NLAL(\w{4})/.exec(data.toString("utf8"))?.[1];

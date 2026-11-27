@@ -152,8 +152,8 @@ it.each(["_tuner_presets", "_input_selector", "_remote", "_volume_sensor", "_lis
   const subMod = await import("../src/subscriptionHandler.js");
   const SubHandler = subMod.default as any;
 
-  // Real entity id format: "<model> <ip> <zone>" + suffix. 1.0.0 stripped the suffix without its "_", leaving
-  // "... main_", so every sub-entity logged "no instance yet" and got no state on subscribe.
+  // Real entity id format: "<model> <ip> <zone>" + suffix. Stripping the suffix without its "_" leaves
+  // "... main_", so every sub-entity logs "no instance yet" and gets no state on subscribe.
   // Unique zone id per case, so the query throttle from an earlier case does not skip this one.
   const zone = `TX-RZ50 1.2.3.4 main-${suffix}-${Date.now()}`;
   const mockEiscp = makeMockEiscp(true);

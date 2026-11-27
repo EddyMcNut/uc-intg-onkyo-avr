@@ -184,7 +184,7 @@ it("IscpCommandParser emits NLT_CONTEXT for My Presets on NET source", async () 
   expect(result?.argument).toBe("My Presets");
 });
 
-// Review item 28: TuneIn list titles as the TX-RZ50 sent them in session 3 (service 0E).
+// TuneIn list titles as the TX-RZ50 sends them (service 0E).
 it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the playback screen or other services", async () => {
   const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
   const h = makeParserHarness({ source: "net", subSource: "tunein" });
@@ -210,7 +210,7 @@ it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the
   expect(parser.parse("NLT", "0002000000040110040000Muziek")?.command).not.toBe("NLT_CONTEXT"); // Music Server
 });
 
-// Review item 15 B2: the UI type in the NLT header (char 3) tells the playback screen (2) from a list (0), session 3.
+// The UI type in the NLT header (char 3) tells the playback screen (2) from a list (0), as the TX-RZ50 sends it.
 it("IscpCommandParser records whether the AVR shows the playback screen or a list", async () => {
   const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
   const h = makeParserHarness({ source: "net", subSource: "tunein" });

@@ -181,9 +181,9 @@ it("handleMetadata returns early when argument is null", async () => {
   expect(deps.mediaStateStore.updateNowPlaying).not.toHaveBeenCalled();
 });
 
-// Review item 27 (session 3, 19:06:35): on an FM preset the display cycles through RDS text with the preset number
+// On an FM preset the display cycles through RDS text with the preset number
 // at the end ("STRKSTAD    40", "  JOUW      40", "            40"); the parser passes "STRKSTAD", "JOUW", "".
-describe("handleFld and the tuner preset selection on FM (review item 27)", () => {
+describe("handleFld and the tuner preset selection on FM", () => {
   async function fmRouter() {
     const { ZoneAgnosticFrontPanelRouter } = (await import("../src/zoneAgnosticFrontPanelRouter.js")) as any;
     const deps = makeDeps();

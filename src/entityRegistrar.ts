@@ -32,6 +32,7 @@ import {
   MUSIC_SERVER_ROOT_TYPE
 } from "./mediaBrowser.js";
 import { createMenuBrowseHandler } from "./menuBrowseHandler.js";
+import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { tidalStore } from "./tidalBrowserStore.js";
 import { deezerStore } from "./deezerBrowserStore.js";
 import { musicServerStore } from "./musicServerBrowserStore.js";
@@ -237,12 +238,22 @@ export default class EntityRegistrar {
         deviceClass: uc.MediaPlayerDeviceClasses.Receiver,
         options: {
           volume_steps: volumeScale,
-          simple_commands: ALL_SIMPLE_COMMANDS
+          simple_commands: ALL_SIMPLE_COMMANDS,
+          // Browse always returns title-path ids (bit 0; see titlePathIds.ts). Not declaring it means UC's default 5
+          // (bit 0 + bit 2); there is no search, so bit 2 is left out.
+          [uc.MediaPlayerOptions.StableIdSupport]: uc.StableIdSupport.BrowseAlwaysStableIds
         }
       }
     );
     if (cmdHandler) mediaPlayerEntity.setCmdHandler(cmdHandler);
     mediaPlayerEntity.browse = async (options: uc.BrowseOptions) => {
+      // A title-path id the list the AVR shows cannot serve (a saved id, used while the AVR shows another list or
+      // service): navigate there first.
+      const target = pathTargetOf(options.media_id);
+      if (target && (options.paging?.offset ?? 0) === 0 && !isNavigating(avrEntry)) {
+        const navigation = createPathNavigationContext(avrEntry, mediaPlayerEntity.browse!, this.avrStateApi, this.avrContexts);
+        if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
+      }
       for (const handler of this.browseHandlers) {
         const result = await handler.browse(avrEntry, options, mediaPlayerEntity, cmdHandler, rawSend);
         if (result !== undefined) {

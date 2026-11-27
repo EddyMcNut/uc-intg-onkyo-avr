@@ -231,8 +231,8 @@ export class ZoneAgnosticUpdateProcessor {
         station: stationName,
         artist: "DAB Radio"
       });
-      // While tuning to a preset the AVR first sends an empty DSN, then the name (session 3): an empty DSN leaves the
-      // selection (review item 27); an unknown station name clears it.
+      // While tuning to a preset the AVR first sends an empty DSN, then the name: an empty DSN leaves the selection;
+      // an unknown station name clears it.
       if (stationName.trim() !== "") {
         const physicalAvrId = this.getPhysicalAvrId(zoneEntityId);
         const preset = this.avrContexts.get(physicalAvrId).tunerPresets.findByName(stationName);

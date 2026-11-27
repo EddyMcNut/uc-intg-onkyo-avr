@@ -17,13 +17,13 @@ export class AvrContext {
   // TuneIn Full Menu browse state (see tuneInMenuStore.ts).
   readonly tuneInMenu: MenuBrowseState<MenuBrowseOption> = createMenuBrowseState<MenuBrowseOption>();
   private readonly menuBrowseStates = new Map<string, MenuBrowseState<MenuBrowseOption>>();
-  // What the AVR's NET display shows, from the UI type in each NLT (review item 15 B2): "playback" (u = 2) after a
-  // track or station starts, "list" otherwise. On the playback screen a select (NLSI/NLAI) does nothing and NTCRETURN
-  // only goes back to the list played from (sessions 1–3: 24 of 24); NTCLIST on a list switches to the playback screen.
+  // What the AVR's NET display shows, from the UI type in each NLT: "playback" (u = 2) after a track or station
+  // starts, "list" otherwise. On the playback screen a select (NLSI/NLAI) does nothing and NTCRETURN only goes back to
+  // the list played from (TX-RZ50: every time observed); NTCLIST on a list switches to the playback screen.
   netScreen: "list" | "playback" | "unknown" = "unknown";
   // Number of NLT headers received (each one sets netScreen), so a caller can wait for the next one.
   netHeaderCount = 0;
-  // Where in each service's menu the AVR is, for the title-path media ids (review item 15 C).
+  // Where in each service's menu the AVR is, for the title-path media ids (titlePathIds.ts).
   readonly netPaths = new NetPathTracker();
 
   constructor(readonly physicalAvrId: string) {}

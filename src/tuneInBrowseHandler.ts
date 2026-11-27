@@ -55,8 +55,8 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
     const scanDelay = Math.max(150, Math.min(Math.floor(menuDelay / 3), 400));
     const knownLayer = state.nlsLayerNumber;
     // The NLT names the list's layer: ask that one and wait for its reply. The AVR answers a whole list in one page,
-    // which takes time (session 3: 156 stations ~1.07 s); without waiting, the Remote was answered with the 9 NLS rows
-    // just before the reply came, and the neighbouring layers only got error replies (review item 15 B3). Probing
+    // which takes time (156 stations: ~1.07 s); without waiting, the Remote was answered with the 9 NLS rows just
+    // before the reply came, and the neighbouring layers only got error replies. Probing
     // the neighbours stays for an unknown layer (older receivers, v0.8.10).
     const layers = knownLayer > 0 ? [toHex(knownLayer, 2)] : ["02", "01", "03"];
     const replyTimeout = (items: number) => Math.min(10000, 500 + 10 * items);
@@ -145,7 +145,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
     const menuDelay = this.getMenuDelay(entityId);
 
     // The Remote pages a list with the id it was opened with. For Back and Main Menu, navigating (or reloading the
-    // root) again on a later page moves the AVR one more level (review item 25); the page comes from the list already
+    // root) again on a later page moves the AVR one more level; the page comes from the list already
     // loaded, as for a folder id.
     if ((isBackRequest || isExplicitMainMenuSelection) && (options.paging?.offset ?? 0) > 0) {
       return this.mediaBrowser.browseMedia(entityId, {
@@ -210,7 +210,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
       });
     }
 
-    // A path id of the list shown itself (the Remote paging it): nothing to select (review item 15 C).
+    // A title-path id of the list shown itself (the Remote paging it): nothing to select.
     if (selection?.isCurrentList) {
       return this.mediaBrowser.browseMedia(entityId, {
         ...options,

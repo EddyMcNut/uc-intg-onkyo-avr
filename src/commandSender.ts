@@ -10,6 +10,7 @@ import log from "./loggers.js";
 import { toHex, ensureEiscpConnected } from "./utils.js";
 import type { MediaBrowser } from "./mediaBrowser.js";
 import { PlayMediaCommandHandler } from "./playMediaCommandHandler.js";
+import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { findAvrSourceId, getAvrSourcesByPhysicalId } from "./avrSourceCatalog.js";
 import { stripInputSourceMarker } from "./inputSourcePresentation.js";
 import { isNetworkInputSource } from "./inputSourcePreferences.js";
@@ -266,6 +267,14 @@ export class CommandSender {
     [
       uc.MediaPlayerCommands.PlayMedia,
       async (entity, _zone, sz, params, targetAvr) => {
+        // A title-path id the list the AVR shows cannot serve (a saved id, e.g. in an activity, used while the AVR
+        // shows another list, service or input): navigate there by title through the entity's own browse first.
+        const target = pathTargetOf(typeof params?.media_id === "string" ? params.media_id : undefined);
+        const browse = (entity as uc.MediaPlayer).browse;
+        if (target && typeof browse === "function" && !isNavigating(entity.id)) {
+          const navigation = createPathNavigationContext(entity.id, browse, this.avrStateApi, this.avrContexts, () => this.eiscp.command(sz("input-selector net")));
+          if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
+        }
         const status = await this.playMediaCommandHandler.handle({
           entityId: entity.id,
           mediaId: typeof params?.media_id === "string" ? params.media_id : undefined,
@@ -385,7 +394,7 @@ export class CommandSender {
       this.avrStateApi.setSubSource(entityId, serviceId);
       // TuneIn My Presets (modern and legacy) preloads the presets on the service entry that the AVR's "TuneIn Radio"
       // header triggers. With the sub-source already set that header no longer counts as a change, so mark the
-      // entry as pending. (1.0.0 skipped the optimistic set for "TuneIn Radio" by its spelling, which hid this.)
+      // entry as pending. (Matching "TuneIn Radio" by its spelling once skipped the optimistic set, which hid this.)
       if (serviceId === TUNEIN_SERVICE_ID) this.avrStateApi.markServiceEntryPending(entityId, serviceId);
     }
   }

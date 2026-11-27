@@ -19,7 +19,7 @@ describe("TuneInMediaBrowser branch coverage", () => {
     expect(browser.hasPresets(ENTITY)).toBe(true);
   });
 
-  it("stops taking in presets when the AVR leaves My Presets (review item 28)", () => {
+  it("stops taking in presets when the AVR leaves My Presets", () => {
     const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });
     const entity = "Tune28 10.0.0.28 main";
     browser.setBrowseContext(entity, "My Presets");
@@ -37,8 +37,8 @@ describe("TuneInMediaBrowser branch coverage", () => {
     expect(browser.getPresetCount(entity)).toBe(2);
   });
 
-  // Session-3 replay of B2 (legacy): Back after Today FM returns to Most Popular, then to Ireland, whose first row
-  // ("All Stations") is not shown; it must still start a fresh list, or Most Popular's rows stay under Ireland's.
+  // Legacy: Back after playing a station returns to Most Popular, then to Ireland, whose first row ("All Stations") is
+  // not shown; it must still start a fresh list, or Most Popular's rows stay under Ireland's.
   it("an excluded first NLS row still starts a fresh list (legacy)", async () => {
     const { listTuneInMenuOptions } = await import("../src/tuneInMenuStore.js");
     const browser = new TuneInMediaBrowser(testAvrContexts, { get: () => ({}) });

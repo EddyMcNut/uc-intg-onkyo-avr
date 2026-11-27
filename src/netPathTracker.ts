@@ -1,8 +1,9 @@
-// Where in each network service's menu the AVR is: the titles from the service's root list to the list it shows
-// (review item 15 C), for the title-path media ids (titlePathIds.ts).
+// Where in each network service's menu the AVR is: the titles from the service's root list to the list it shows,
+// for the title-path media ids (titlePathIds.ts).
 //
 // Taken from the AVR itself: every service's root list is NLT layer 01 (its title is the service name) and every
-// deeper list's NLT title is the title of the item selected to open it (session 3: all 28 lists, every service). So
+// deeper list's NLT title is the title of the item selected to open it (TX-RZ50: TuneIn, Tidal, Deezer and Music
+// Server alike). So
 // a list NLT at layer L gives the path's first L-1 titles: Back, Main Menu and even the AVR's front panel need no
 // bookkeeping. The NLT cannot tell two items with the same title apart; when the integration itself opens a folder
 // it notes that item's segment (with its occurrence) for the next layer.

@@ -11,7 +11,7 @@ export type MenuBrowseOption = {
 
 // A menu option a media id resolved to. `mediaId` is the positional id (what the browse handlers pass on to
 // play_media, after they reset the list); `segment` is the option's title path segment; `isCurrentList` means the id
-// names the list the AVR shows itself (the Remote paging it), so there is nothing to select (review item 15 C).
+// names the list the AVR shows itself (the Remote paging it), so there is nothing to select (titlePathIds.ts).
 export type ResolvedMenuOption<TOption extends MenuBrowseOption = MenuBrowseOption> = TOption & { segment?: PathSegment; isCurrentList?: boolean };
 
 export type MenuBrowseState<TOption extends MenuBrowseOption> = {
@@ -35,7 +35,7 @@ export type MenuBrowseState<TOption extends MenuBrowseOption> = {
   legacyServiceMenuActive: boolean;
   contextTitle: string;
   // Indexes of AVR list items the browser does not show (excluded titles such as "Search", not selectable), so the
-  // count the Remote gets can leave them out of the AVR's total (review item 29).
+  // count the Remote gets can leave them out of the AVR's total.
   skippedMenuIndexes: Set<number>;
 };
 

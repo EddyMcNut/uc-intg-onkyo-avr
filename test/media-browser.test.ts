@@ -701,6 +701,40 @@ it("CommandSender play_media routes Tidal menu IDs to NLSI", async () => {
   expect(eiscp.rawCommands).toEqual(["NSV1B0", "NLAI010003----"]);
 });
 
+// A title-path id's `#2` selects the 2nd of two items with the same title (a music server can list the same track twice
+// under one artist), not the first, which a lookup by title alone finds.
+it("CommandSender play_media: a title-path id with #2 selects the second item with that title", async () => {
+  const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
+  const { avrStateManager } = await import("./helpers/avrState.js");
+  const { musicServerStore } = await import("../src/musicServerBrowserStore.js");
+  const rawCommands: string[] = [];
+  const eiscp = { connected: true, waitForConnect: async () => {}, command: async () => {}, raw: async (cmd: string) => void rawCommands.push(cmd) };
+  const entityId = "M 1.2.3.90 main";
+  const sender = new CommandSender(
+    { updateEntityAttributes: () => true } as any,
+    { avrs: [{ model: "M", ip: "1.2.3.90", zone: "main", port: 60128, netMenuDelay: 0 }] },
+    eiscp as any,
+    avrStateManager,
+    null,
+    testAvrContexts,
+    testMediaBrowser(avrStateManager)
+  );
+  avrStateManager.setSource(entityId, "net");
+  avrStateManager.setSubSource(entityId, "music-server");
+  testAvrContexts.forEntity(entityId)!.netPaths.onListHeader("music-server", 1, "Music Server");
+  testAvrContexts.forEntity(entityId)!.netPaths.onListHeader("music-server", 2, "2 Brothers");
+  for (const [index, title] of ["18 - Can't Help Myself", "18 - Can't Help Myself", "15 - Fairytales"].entries())
+    musicServerStore.addMenuOption(entityId, index + 1, title, testAvrContexts, { isBrowsable: false });
+
+  const status = await sender.sharedCmdHandler(new uc.MediaPlayer(entityId, { en: entityId }, {}), uc.MediaPlayerCommands.PlayMedia, {
+    media_id: "music-server:path:2 Brothers/18 - Can't Help Myself#2",
+    media_type: "music-server://menu"
+  } as any);
+
+  expect(status).toBe(uc.StatusCodes.Ok);
+  expect(rawCommands).toEqual(["NLAI010001----"]);
+});
+
 it("CommandSender play_media routes Deezer menu IDs through XML browsing", async () => {
   const senderModule = await import("../src/commandSender.js");
 
@@ -1236,8 +1270,8 @@ it("CommandSender play_media routes Tidal Back option to RETURN", async () => {
   expect(rawCalls).toEqual(["NTCRETURN"]);
 });
 
-// Review item 15 B2 (session-3 finding 3, 19:24:00): after playing, the AVR shows the playback screen; its first
-// NTCRETURN only returns to the list played from, which the browser already shows, so Back sends a second one.
+// After playing, the AVR shows the playback screen; its first NTCRETURN only returns to the list played from, which the
+// browser already shows, so Back sends a second one.
 it("CommandSender play_media: Back on the playback screen returns to the list, then goes up", async () => {
   const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
   const { avrStateManager } = await import("./helpers/avrState.js");
@@ -1278,8 +1312,8 @@ it("CommandSender play_media: Back on the playback screen returns to the list, t
   expect(rawCalls).toEqual(["NTCRETURN"]);
 });
 
-// Session-3 replay of B2, 19:20:52: the browser reopened after playback returns to the list played from; on the
-// playback screen that is one NTCRETURN (two went one level too far, and the next Back one more).
+// The browser reopened after playback returns to the list played from; on the playback screen that is one NTCRETURN
+// (two would go one level too far, and the user's next Back one more).
 it("CommandSender play_media: returning to the list after playback sends one NTCRETURN, also on the playback screen", async () => {
   const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
   const { avrStateManager } = await import("./helpers/avrState.js");
@@ -1320,8 +1354,8 @@ it("CommandSender play_media: returning to the list after playback sends one NTC
   expect(rawCalls).toEqual(["NTCRETURN"]);
 });
 
-// Session-3 replay of B2, 19:24:11 (F4): the first NTCRETURN's list (Most Popular, layer 05) is not the one Back goes
-// to; the Back returns only once the next list's NLT is in, so the harvest asks for that list (Ireland, layer 04).
+// Back from the playback screen: the first NTCRETURN's list (Most Popular, layer 05) is not the one Back goes to; the
+// Back returns only once the next list's NLT is in, so the harvest asks for that list (Ireland, layer 04).
 it("CommandSender play_media: Back on the playback screen returns after the second list's NLT", async () => {
   const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
   const { avrStateManager } = await import("./helpers/avrState.js");
@@ -1339,7 +1373,7 @@ it("CommandSender play_media: Back on the playback screen returns after the seco
       if (cmd !== "NTCRETURN") return;
       returns += 1;
       const layer = returns === 1 ? "list played from" : "parent list";
-      // The AVR answers ~130 ms later (session 3).
+      // The TX-RZ50 answers ~130 ms later.
       setTimeout(() => {
         events.push(`NLT ${layer}`);
         context.netScreen = "list";
@@ -1446,8 +1480,8 @@ describe("CommandSender play_media with legacy network navigation", () => {
     return { sender, eiscp, entityId, avrStateManager, store };
   }
 
-  // Review item 15 B2 (session-3 finding 4): on the playback screen a select does nothing, so the AVR first goes back
-  // to the list (NTCRETURN); NTCLIST is not sent (on a list it switched to the playback screen).
+  // On the playback screen a select does nothing, so the AVR first goes back to the list (NTCRETURN); NTCLIST is not
+  // sent (on a list it switches to the playback screen, and the select after it selected nothing).
   it("on the playback screen, returns to the list before selecting a track, and freezes the browse list", async () => {
     const { sender, eiscp, entityId, avrStateManager, store } = await setup("1.2.3.21", "tidal");
     avrStateManager.setPlaybackStatus(entityId, "playing");

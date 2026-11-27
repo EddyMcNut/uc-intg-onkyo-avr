@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { extractTuneInStationKey, normalizeTuneInLabel } from "../src/tuneInFilters.js";
 
-// TuneIn titles as the TX-RZ50 sent them (virtual AVR recordings, sessions 1–3; review item 26).
+// TuneIn titles as the TX-RZ50 sends them.
 describe("normalizeTuneInLabel", () => {
   it("drops a frequency before '|'", () => {
     expect(normalizeTuneInLabel("828 | 4EVER49 Radio (Adult Hits)")).toBe("4EVER49 Radio (Adult Hits)");

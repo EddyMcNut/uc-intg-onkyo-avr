@@ -937,7 +937,7 @@ describe("OnkyoDriver", () => {
       expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", "driver:", "TX-RZ50_1.2.3.4", "NPO FunX", 12, "2", "0C");
     });
 
-    it("sends the slot on the current band for a station on several slots (review item 27)", async () => {
+    it("sends the slot on the current band for a station on several slots ", async () => {
       const driver = await createDriverWithPresets();
       const raw = vi.fn().mockResolvedValue(undefined);
       (driver as any).avrContexts.get("TX-RZ50_1.2.3.4").tunerPresets.set([

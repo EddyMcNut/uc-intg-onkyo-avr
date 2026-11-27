@@ -48,10 +48,10 @@ export function normalizeTunerPresets(raw: AvrTunerPreset[]): AvrTunerPreset[] {
 export class TunerPresetStore {
   private presets: AvrTunerPreset[] = [];
   // Every named slot, also the ones whose name repeats a lower slot (left out of `presets`): the AVR reports the slot
-  // it is on, e.g. STRKSTAD on FM (slot 40) while the option is DAB slot 22's (session 3, review item 27).
+  // it is on, e.g. STRKSTAD on FM (slot 40) while the option is DAB slot 22's.
   private namesBySlot = new Map<number, string>();
   // Every named slot per lower-case station name, in slot order: a name on several slots (STRKSTAD: DAB 22, FM 40)
-  // is recalled on the slot of the current band (review item 27, Eddy 2026-11-27).
+  // is recalled on the slot of the current band (on FM, FM slot 40, not the lower DAB slot 22).
   private slotsByName = new Map<string, AvrTunerPreset[]>();
 
   // Store the presets collected for the AVR. Returns true when the effective list changed.

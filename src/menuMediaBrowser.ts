@@ -139,7 +139,7 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     store.addMenuOption(entityId, absoluteMenuIndex, title, contexts, { thumbnailResolver: getOrCreateThumbnail, clearOnLowIndex: false });
   }
 
-  // Where the AVR is in this service's menu (review item 15 C); undefined until it has shown a list of it.
+  // Where the AVR is in this service's menu (for title-path ids); undefined until it has shown a list of it.
   function trackedPath(entityId: string): readonly PathSegment[] | undefined {
     return isBrowseServiceId(cfg.mediaIdPrefix) ? contexts.forEntity(entityId)?.netPaths.path(cfg.mediaIdPrefix) : undefined;
   }
@@ -217,8 +217,8 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     // NLT reports the complete AVR list size before NLAL pages arrive. Expose
     // that total to the remote so it requests subsequent pages instead of
     // treating the currently-ingested first page as the end of the list.
-    // Items the browser leaves out (e.g. "Search") are not in the count (review item 29: Synology showed 5 items with
-    // count 6).
+    // Items the browser leaves out (e.g. "Search") are not in the count (otherwise a server list of 5 shown items
+    // reported a count of 6).
     const listedTotal = Math.max(menuOptions.length, (browseState?.totalListItemCount ?? 0) - (browseState?.skippedMenuIndexes.size ?? 0));
     const showNavigationShortcuts = (browseState?.showMainMenuShortcut ?? false) || (browseState?.nowPlayingTitle ?? "").length > 0 || (browseState?.browseListFrozen ?? false);
     const totalCount = listedTotal + (showNavigationShortcuts ? 2 : 0);

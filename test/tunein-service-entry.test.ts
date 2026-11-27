@@ -8,11 +8,10 @@ import { CommandSender } from "../src/commandSender.js";
 import { ZoneAgnosticUpdateProcessor } from "../src/zoneAgnosticUpdateProcessor.js";
 import { describe, expect, it, vi } from "vitest";
 
-// Regression found with the virtual AVR (2026-11-22, review item 24): 1.0.1 sets the sub-source to "tunein" as soon
-// as TuneIn is selected as source, so the AVR's "TuneIn Radio" list header no longer counted as a sub-source change,
-// the parser dropped it, the TuneIn service entry never ran, and My Presets was never preloaded (0 presets, empty
-// TuneIn browse root) — in modern and legacy navigation alike. 1.0.0 only escaped it through the spelling
-// "tunein-radio", which was not in its optimistic list.
+// The sub-source is set to "tunein" as soon as TuneIn is selected as source, so the AVR's "TuneIn Radio" list header
+// no longer counts as a sub-source change; without marking the entry as pending, the parser dropped it, the TuneIn
+// service entry never ran, and My Presets was never preloaded (0 presets, empty TuneIn browse root) — in modern and
+// legacy navigation alike.
 
 const ENTITY = "TX-RZ50 192.168.2.103 main";
 const TUNEIN_HEADER = "0E01000000090100FF0E00TuneIn Radio";
@@ -86,7 +85,7 @@ describe("select source marks the TuneIn entry as pending", () => {
     });
   }
 
-  it("other services keep their 1.0.0 behaviour: set ahead, no pending entry", () => {
+  it("other services are set ahead without a pending entry", () => {
     const { sender, state } = senderFor("mypresets-alphabetical", "modern");
     sender.resetBrowseStateBeforeSourceSelection(ENTITY, "📡 Deezer");
     expect(state.getSubSource(ENTITY)).toBe("deezer");
@@ -120,9 +119,9 @@ describe("handleNlt confirms the service once", () => {
   });
 });
 
-// Review item 27 (session 3, 19:07:00.406 and 19:07:09.267): after a DAB preset change the AVR first sends an empty DSN
+// After a DAB preset change the AVR first sends an empty DSN
 // while tuning, then the name; the empty one blanked the tuner preset selection.
-describe("handleDsn and the tuner preset selection (review item 27)", () => {
+describe("handleDsn and the tuner preset selection", () => {
   function dabProcessor() {
     const state = new AvrStateManager();
     const updates: [string, any][] = [];

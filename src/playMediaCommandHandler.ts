@@ -20,6 +20,7 @@ import {
   TUNEIN_MENU_ROOT_TYPE
 } from "./mediaBrowser.js";
 import { getMenuBrowseService, xmlBrowseSelectCommand } from "./menuBrowseServices.js";
+import { findBySegment } from "./titlePathIds.js";
 import { consumeTuneInListModeActive, getTuneInMenuBrowseState, resetTuneInMenuBrowseState, setTuneInMenuBrowseFrozen, setTuneInMenuNowPlayingStation } from "./tuneInMenuStore.js";
 import type { TuneInPresetStore } from "./tuneInBrowserStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
@@ -104,10 +105,10 @@ export class PlayMediaCommandHandler {
     return this.avrContexts.forEntity(entityId)?.tuneInPresets;
   }
 
-  // On the playback screen a select does nothing and the AVR's Back only returns to the list played from (review item
-  // 15 B2; sessions 1–3: NTCRETURN on the playback screen → that list, 24 of 24; the real AVR showed it ~145 ms
-  // later). So first go back to that list, which is the one the browser still shows. NTCLIST is not used: on a list it
-  // switches to the playback screen, and the select after it selected nothing (session-3 finding 4).
+  // On the playback screen a select does nothing and the AVR's Back only returns to the list played from (TX-RZ50:
+  // every time observed; the list shows ~145 ms later). So first go back to that list, which is the one the browser
+  // still shows; otherwise the user's first Back seemed lost. NTCLIST is not used: on a list it switches to the
+  // playback screen, so a select sent after it selected nothing and the browser showed an empty list.
   // Returns true when it sent NTCRETURN.
   private async leavePlaybackScreen(entityId: string, timeoutMs: number): Promise<boolean> {
     const context = this.avrContexts.forEntity(entityId);
@@ -121,8 +122,8 @@ export class PlayMediaCommandHandler {
 
   // Back from the list played from. The browse state was reset before the Back, so the list in between (the one the
   // first NTCRETURN returned to) filled it; wait for the next list's NLT, or the harvest asks the AVR for the list in
-  // between (session-3 replay of B2, 19:24:11: NLAL for layer 05 after the AVR was on layer 04 → E000, an empty
-  // Ireland list).
+  // between (NLAL for layer 05 while the AVR is already on layer 04: an error reply, and the browser shows an empty
+  // list).
   private async backFromListPlayedFrom(entityId: string, timeoutMs: number): Promise<void> {
     const context = this.avrContexts.forEntity(entityId);
     const headersBefore = context?.netHeaderCount ?? 0;
@@ -207,8 +208,8 @@ export class PlayMediaCommandHandler {
 
     if (tuneInBackRequest || tidalBackRequest || deezerBackRequest || musicServerBackRequest) {
       if (context.returnToList) {
-        // One NTCRETURN, as before B2: a second one went one level too far (session-3 replay of B2, 19:20:52: the
-        // browser reopened after skip-back on a Music Server track, then Back went to the 1781 artists' parent).
+        // One NTCRETURN: the browser reopened after playback shows the list played from, so a second one (as for the
+        // user's Back) would go one level too far, and the user's next Back one more.
         await this.eiscp.raw("NTCRETURN");
         return uc.StatusCodes.Ok;
       }
@@ -317,7 +318,7 @@ export class PlayMediaCommandHandler {
     if (!activeOption || !activeServiceId || !activeService) {
       return uc.StatusCodes.NotFound;
     }
-    // A path id of the list the AVR shows itself (review item 15 C): nothing to select.
+    // A title-path id of the list the AVR shows itself: nothing to select.
     if (activeOption.isCurrentList) return uc.StatusCodes.Ok;
     const activeLabel = activeService.label;
     const activeStore = activeService.store;
@@ -349,7 +350,9 @@ export class PlayMediaCommandHandler {
 
     let menuIndexToSelect = activeOption.menuIndex;
     if (requestedTitle) {
-      const remapped = activeOptions.find((item) => item.title === requestedTitle);
+      // By segment when known: a title can occur more than once in a list (`Title#2` in a title-path id); the first
+      // item with the title would be the wrong one.
+      const remapped = activeOption.segment ? findBySegment(activeOptions, activeOption.segment) : activeOptions.find((item) => item.title === requestedTitle);
       if (remapped && remapped.menuIndex !== activeOption.menuIndex) {
         log.debug("%s [%s] remapped %s selection '%s' from index %d to %d", logSource, entityId, activeLabel, requestedTitle, activeOption.menuIndex, remapped.menuIndex);
         menuIndexToSelect = remapped.menuIndex;

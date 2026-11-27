@@ -4,9 +4,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { testConfigStore } from "./helpers/configStore.js";
 import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX } from "../src/constants.js";
 
-// The re-query after a transient audio format ('N/A', 'unknown', ...). Found on a TX-RZ50 (recording 2026-11-22):
-// NET sources report 'N/A' for as long as they play, and every 'N/A' reply scheduled the next query, so 1.0.0 kept
-// sending IFAQSTN + IFVQSTN every 4 s for as long as a NET source played.
+// The re-query after a transient audio format ('N/A', 'unknown', ...). On a TX-RZ50 NET sources report 'N/A' for as
+// long as they play; when every 'N/A' reply scheduled the next query, IFAQSTN + IFVQSTN went out every 4 s for as long
+// as a NET source played.
 
 const ENTITY = "TX-RZ50 1.2.3.4 main";
 

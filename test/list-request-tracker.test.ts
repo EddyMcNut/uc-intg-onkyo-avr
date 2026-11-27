@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ListRequestTracker } from "../src/listRequestTracker.js";
 
-// Review item 15 B1 / virtual AVR session-3 finding 2: a page requested before a navigation and answered after it.
+// A page requested before a navigation and answered after it belongs to the list before the navigation.
 describe("ListRequestTracker", () => {
   const page = (seq: string) => `X${seq}S000<?xml version="1.0" encoding="utf-8"?><response status="ok"><items offset="360" totalitems="20" ></items></response>`;
 

@@ -1,4 +1,4 @@
-// Review item 15 C1: title-path media ids, the path tracked from the AVR's NLT headers, and their use in browsing.
+// Title-path media ids, the path tracked from the AVR's NLT headers, and their use in browsing.
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, expect, it } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
@@ -8,7 +8,7 @@ import { MUSIC_SERVER_SERVICE_ID, TUNEIN_SERVICE_ID, browseServiceOfNetCode } fr
 
 const seg = (title: string, occurrence = 1): PathSegment => ({ title, occurrence });
 
-// An NLT list header as the TX-RZ50 sends it (session 3): service, UI type 0 (list), cursor, count, layer, title.
+// An NLT list header as the TX-RZ50 sends it: service, UI type 0 (list), cursor, count, layer, title.
 const nlt = (service: string, layer: number, count: number, title: string) =>
   `${service}020000${count.toString(16).toUpperCase().padStart(4, "0")}${layer.toString(16).toUpperCase().padStart(2, "0")}10040000${title}`;
 
@@ -20,12 +20,19 @@ describe("title-path media ids", () => {
     expect(parsePathMediaId("music-server", id)).toEqual([...path, seg("01 - Waterloo/ABBA - 100% #1")]);
   });
 
-  it("marks the n-th item with the same title as #n (Eddy 2026-11-23: identical NAS entries)", () => {
+  it("marks the n-th item with the same title as #n (a music server can list identical entries)", () => {
     expect(formatSegment(seg("18 - Can't Help Myself", 2))).toBe("18 - Can't Help Myself#2");
     expect(parsePathMediaId("music-server", "music-server:path:2 Brothers/18 - Can't Help Myself#2")).toEqual([seg("2 Brothers"), seg("18 - Can't Help Myself", 2)]);
     const items = [{ title: "A" }, { title: "B" }, { title: "A" }];
     expect(findBySegment(items, seg("A", 2))).toBe(items[2]);
     expect(findBySegment(items, seg("A", 3))).toBeUndefined();
+  });
+
+  it("matches a title cut at 64 characters by the AVR's display rows (legacy) with the whole title (modern)", () => {
+    const whole = "18 - Can't Help Myself/2 Brothers On the 4th Floor - Gabber Top 100";
+    const legacyRows = [{ title: "18 - Can't Help Myself/2 Brothers On the 4th Floor - Gabber Top" }, { title: "18 - Can't Help Myself/2 Brothers On the 4th Floor - Gabber Top" }];
+    expect(findBySegment(legacyRows, seg(whole, 2))).toBe(legacyRows[1]);
+    expect(findBySegment([{ title: whole }], seg(legacyRows[0].title))?.title).toBe(whole);
   });
 
   it("is not built over UC's 255 characters, and other ids are not path ids", () => {
@@ -36,7 +43,7 @@ describe("title-path media ids", () => {
     expect(parsePathMediaId("tidal", "tidal:path:%E0%80")).toBeUndefined();
   });
 
-  it("resolves the list shown, an item of it, or (C1) an item under another path by title", () => {
+  it("resolves the list shown, an item of it, or, without navigation, an item under another path by title", () => {
     const path = [seg("Playlists"), seg("Party")];
     const list = [{ title: "Rock Party Hits" }, { title: "Country Party Classics" }];
     expect(resolvePathMediaId("tidal", "tidal:path:Playlists/Party", path, list)).toEqual({ kind: "current", segment: seg("Party") });
@@ -55,7 +62,7 @@ describe("title-path media ids", () => {
 });
 
 describe("NetPathTracker", () => {
-  it("takes the path from the NLT layers (session 3: Music Server, root = layer 01)", () => {
+  it("takes the path from the NLT layers (Music Server, root = layer 01)", () => {
     const t = new NetPathTracker();
     expect(t.path(MUSIC_SERVER_SERVICE_ID)).toBeUndefined();
     t.onListHeader(MUSIC_SERVER_SERVICE_ID, 1, "Music Server");

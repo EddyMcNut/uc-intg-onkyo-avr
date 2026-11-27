@@ -131,8 +131,8 @@ describe("MusicServerMediaBrowser", () => {
     expect(result).toBeDefined();
   });
 
-  // Review item 29, session 3 (19:11:14): the AVR's Synology list has 4 items, "Search" is not shown; the Remote got
-  // 5 items (2 navigation + 3) with count 6.
+  // A server list of 4 items, "Search" not shown: the Remote must get a count that matches the items it gets (it got
+  // 5 items, 2 navigation + 3, with count 6).
   it("the count leaves out the items the browser does not show", async () => {
     const store = await import("../src/musicServerBrowserStore.js");
     const { MusicServerMediaBrowser } = await import("../src/musicServerMediaBrowser.js");

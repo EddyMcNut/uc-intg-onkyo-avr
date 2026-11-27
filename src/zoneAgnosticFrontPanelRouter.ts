@@ -7,7 +7,7 @@ import type { EiscpDriver } from "./eiscp.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 
 // A tuned frequency as the display shows it, e.g. "89.7 FM", "630 AM", "107.20 MHz" (the format of a manually tuned
-// station is assumed: the recordings only show presets).
+// station is assumed: only preset names have been observed on the display).
 export const looksLikeFrequency = (text: string): boolean => /^\s*\d{2,5}(?:[.,]\d+)?\s*(?:MHz|kHz|FM|AM)?\s*$/i.test(text);
 
 type FrontPanelRouterDeps = {
@@ -54,8 +54,8 @@ export class ZoneAgnosticFrontPanelRouter {
           station: frontPanelText,
           artist: `${source.toUpperCase()} Radio`
         });
-        // On a preset the display cycles through RDS text ("STRKSTAD", "  JOUW", "STREEK-", blank; session 3), so
-        // text that is no preset name leaves the selection; only a frequency (manual tuning) clears it (item 27).
+        // On a preset the display cycles through RDS text ("STRKSTAD", "  JOUW", "STREEK-", blank), so text that is
+        // no preset name leaves the selection; only a frequency (manual tuning) clears it.
         const preset = this.deps.avrContexts.get(physicalAvrId).tunerPresets.findByName(frontPanelText);
         if (preset || looksLikeFrequency(frontPanelText)) {
           this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {

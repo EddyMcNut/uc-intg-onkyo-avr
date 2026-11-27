@@ -1,8 +1,8 @@
-// Stable media ids for menu browsing (review item 15 C): `<service>:path:<segment>/<segment>/…`, the titles from the
+// Stable media ids for menu browsing: `<service>:path:<segment>/<segment>/…`, the titles from the
 // service's root list to the item. The AVR's lists are addressed by position only, and positions change (a playlist
 // gains a track, a server sorts differently), so an id saved for later (e.g. in an activity) must name the item
-// instead. A title that occurs more than once in one list is told apart by its occurrence: `…/Title#2` (Eddy
-// 2026-11-23; session 3: identical entries under 2 Brothers On the 4th Floor).
+// instead. A title that occurs more than once in one list is told apart by its occurrence: `…/Title#2` (a music
+// server can list identical entries, e.g. the same track twice under one artist).
 //
 // A segment escapes only `%`, `/` and `#`: spaces and other characters stay, as UC limits media ids to 255 characters
 // (UCR-integration-asyncapi.yaml, BrowseMediaItem.media_id). An id that would be longer is not built (the caller keeps
@@ -11,6 +11,13 @@
 export type PathSegment = { title: string; occurrence: number }; // occurrence 1 = the first item with that title
 
 export const MAX_MEDIA_ID_LENGTH = 255;
+
+// The AVR's display rows (NLS, legacy navigation) cut titles at 64 characters (TX-RZ50: no row is longer;
+// "18 - Can't Help Myself/2 Brothers On the 4th Floor - Gabber Top 100" shows as "… Gabber Top"), while the XML
+// lists (modern) give the whole title. Titles are compared on their first 64 characters, so an id saved in one mode
+// still finds its item in the other.
+const DISPLAY_TITLE_LENGTH = 64;
+const titleKey = (title: string): string => title.slice(0, DISPLAY_TITLE_LENGTH).trim();
 
 const escapeTitle = (title: string): string => title.replace(/%/g, "%25").replace(/\//g, "%2F").replace(/#/g, "%23");
 
@@ -49,7 +56,7 @@ export function parsePathMediaId(service: string, mediaId: string | undefined): 
 }
 
 export function sameSegment(a: PathSegment, b: PathSegment): boolean {
-  return a.title === b.title && a.occurrence === b.occurrence;
+  return titleKey(a.title) === titleKey(b.title) && a.occurrence === b.occurrence;
 }
 
 export function samePath(a: readonly PathSegment[], b: readonly PathSegment[]): boolean {
@@ -61,8 +68,9 @@ export function segmentsOf<T extends { title: string }>(items: readonly T[]): Ma
   const seen = new Map<string, number>();
   const segments = new Map<T, PathSegment>();
   for (const item of items) {
-    const occurrence = (seen.get(item.title) ?? 0) + 1;
-    seen.set(item.title, occurrence);
+    const key = titleKey(item.title);
+    const occurrence = (seen.get(key) ?? 0) + 1;
+    seen.set(key, occurrence);
     segments.set(item, { title: item.title, occurrence });
   }
   return segments;
@@ -76,9 +84,9 @@ export function findBySegment<T extends { title: string }>(items: readonly T[], 
 
 // What a path id names, given where the AVR is (`path`, undefined = not known yet) and the list it shows:
 // - "current": the list shown itself (the Remote pages it with the id it opened it with);
-// - "item": an item of the list shown; `mismatch` when the id's parent is not the tracked path (review item 15 C1:
-//   the item is still taken by title from the list shown, as with a positional id, and the caller logs it; C2 will
-//   navigate from the root instead);
+// - "item": an item of the list shown; `mismatch` when the id's parent is not the tracked path (callers navigate
+//   there first, see titlePathNavigator.ts; a resolver reached without that takes the item by title from the list
+//   shown, as with a positional id, and logs it);
 // - undefined: not a path id of this service, or no such item in the list shown.
 export type PathIdTarget<T> = { kind: "current"; segment: PathSegment } | { kind: "item"; option: T; segment: PathSegment; mismatch: boolean };
 

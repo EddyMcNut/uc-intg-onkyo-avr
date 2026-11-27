@@ -178,8 +178,8 @@ describe("v0.8.10 legacy TuneIn navigation", () => {
     expect(listTuneInMenuOptions(entityId, testAvrContexts).map((item) => item.title)).toEqual(countries);
   });
 
-  // Review item 15 B3 (session-3 finding 5, 19:28:54): the list's layer is known from its NLT, so the integration asks
-  // that layer once and waits for the (slow) whole-list reply; it answered the Remote with the NLS rows before it.
+  // The list's layer is known from its NLT, so the integration asks that layer once and waits for the (slow)
+  // whole-list reply; without waiting it answered the Remote with the 9 NLS rows of a 156-station list.
   it("asks the list's own layer for the rest of a long list and waits for the reply", async () => {
     const avr = setup("legacy", "full", 1, 500); // longer than the old pacing of one layer probe
     await finish(avr.adapter.onServiceEntered(entityId, [entityId], [entityId]));

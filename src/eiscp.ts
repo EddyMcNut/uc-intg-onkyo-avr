@@ -93,7 +93,7 @@ export class EiscpDriver extends EventEmitter {
   private readonly pendingIncoming = new Map<string, DataPayload>();
   private incomingDrainScheduled = false;
   private tcpBuffer: Buffer = Buffer.alloc(0);
-  // Drops list pages that arrive after a navigation (review item 15 B1).
+  // Drops list pages that arrive after a navigation (see listRequestTracker.ts).
   private readonly listRequests = new ListRequestTracker();
   private readonly commandParser: IscpCommandParser;
   private readonly commandWorkflow: EiscpCommandWorkflow;
@@ -325,7 +325,7 @@ export class EiscpDriver extends EventEmitter {
           }
 
           // Extract the complete ISC message (strip "!1" prefix and "\r\n" suffix). The AVR sends text as UTF-8
-          // ("RTÉ Radio 1"); ascii decoding drops the high bit and turned "É" into "C" + a tab (review item 26).
+          // ("RTÉ Radio 1"); ascii decoding drops the high bit and turned "É" into "C" + a tab.
           const iscpMessage = this.tcpBuffer.toString("utf8", offset + headerSize + 2, frameEnd - 2);
           offset = frameEnd;
 

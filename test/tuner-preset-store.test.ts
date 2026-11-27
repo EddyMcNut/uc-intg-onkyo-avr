@@ -57,7 +57,7 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).findNameBySlot(27)).toBeUndefined();
   });
 
-  it("a slot whose name repeats a lower slot still reports that name (review item 27: STRKSTAD on DAB 22 and FM 40)", () => {
+  it("a slot whose name repeats a lower slot still reports that name (STRKSTAD on DAB 22 and FM 40)", () => {
     store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20")]);
 
     expect(store(AVR).names()).toEqual(["STRKSTAD"]);
@@ -67,7 +67,7 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).findNameBySlot(40)).toBeUndefined();
   });
 
-  // Review item 27, Eddy 2026-11-27: on FM, "STRKSTAD" recalls FM slot 40, not DAB slot 22.
+  // On FM, "STRKSTAD" recalls FM slot 40, not DAB slot 22.
   it("a name on several slots gives the slot on the current band, else the lowest slot", () => {
     store(AVR).set([preset(40, "STRKSTAD", "1", "107.20"), preset(22, "STRKSTAD"), preset(5, "Veronica")]);
 

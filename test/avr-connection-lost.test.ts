@@ -7,9 +7,9 @@ import ConnectionManager from "../src/connectionManager.js";
 import { ReconnectionManager } from "../src/reconnectionManager.js";
 import { testConfigStore } from "./helpers/configStore.js";
 
-// Found against the virtual AVR (2026-11-22): when the AVR closed a live connection (AVR reboot, network drop, or
-// the AVR closing it because setup's input-source probe connected), 1.0.1 only marked the entities unavailable and
-// never reconnected by itself; it waited for the Remote to subscribe or reconnect.
+// When the AVR closes a live connection (AVR reboot, network drop, or the AVR closing it because setup's input-source
+// probe connected), the integration must reconnect by itself; marking the entities unavailable and waiting for the
+// Remote to subscribe or reconnect left them unavailable.
 
 async function startServer(onConnection: (socket: net.Socket) => void): Promise<{ server: net.Server; port: number }> {
   const server = net.createServer(onConnection);
