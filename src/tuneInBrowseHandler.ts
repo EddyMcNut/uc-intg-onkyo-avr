@@ -89,7 +89,12 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
     const menuDelay = this.getMenuDelay(entityId);
     const scanDelay = Math.max(150, Math.min(Math.floor(menuDelay / 3), 400));
     const knownLayer = state.nlsLayerNumber;
-    const layers = knownLayer > 0 ? [knownLayer, knownLayer - 1, knownLayer + 1].filter((layer) => layer > 0).map((layer) => toHex(layer, 2)) : ["02", "01", "03"];
+    // The NLT names the list's layer: ask that one and wait for its reply. The AVR answers a whole list in one page,
+    // which takes time (session 3: 156 stations ~1.07 s); without waiting, the Remote was answered with the 9 NLS rows
+    // just before the reply came, and the neighbouring layers only got error replies (review item 15 B3). Probing
+    // the neighbours stays for an unknown layer (older receivers, v0.8.10).
+    const layers = knownLayer > 0 ? [toHex(knownLayer, 2)] : ["02", "01", "03"];
+    const replyTimeout = (items: number) => Math.min(10000, 500 + 10 * items);
     const generation = state.harvestGeneration;
     state.harvestMode = true;
     try {
@@ -100,8 +105,11 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
         lastContiguous = contiguous;
         for (const layer of layers) {
           if (state.harvestGeneration !== generation) return;
+          const previousXmlResponseSequence = state.xmlResponseSequence ?? 0;
           await rawSend(`NLAL${this.nextListSequence()}${layer}${toHex(this.getContiguousItemCount(entityId), 4)}03E7`);
-          await delay(scanDelay);
+          // The AVR may answer with the whole list (Dublin: offset 0, 156 items), so allow for all of it.
+          if (knownLayer > 0) await this.waitForXmlResponseSequence(entityId, previousXmlResponseSequence, replyTimeout(state.totalListItemCount));
+          else await delay(scanDelay);
           if (this.getContiguousItemCount(entityId) >= state.totalListItemCount) return;
         }
         await delay(scanDelay);

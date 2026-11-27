@@ -104,6 +104,19 @@ export class PlayMediaCommandHandler {
     return this.avrContexts.forEntity(entityId)?.tuneInPresets;
   }
 
+  // On the playback screen a select does nothing and the AVR's Back only returns to the list played from (review item
+  // 15 B2; sessions 1–3: NTCRETURN on the playback screen → that list, 24 of 24; the real AVR showed it ~145 ms
+  // later). So first go back to that list, which is the one the browser still shows. NTCLIST is not used: on a list it
+  // switches to the playback screen, and the select after it selected nothing (session-3 finding 4).
+  private async leavePlaybackScreen(entityId: string, timeoutMs: number): Promise<void> {
+    const context = this.avrContexts.forEntity(entityId);
+    if (context?.netScreen !== "playback") return;
+    log.info("%s [%s] AVR shows the playback screen: NTCRETURN to the list first", logSource, entityId);
+    await this.eiscp.raw("NTCRETURN");
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (context.netScreen === "playback" && Date.now() < deadline) await delay(20);
+  }
+
   private async selectBrowseService(
     entityId: string,
     serviceId: BrowseServiceId,
@@ -178,6 +191,8 @@ export class PlayMediaCommandHandler {
     }
 
     if (tuneInBackRequest || tidalBackRequest || deezerBackRequest || musicServerBackRequest) {
+      // The browser shows the list played from; on the playback screen the first Back would only return to it.
+      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
       await this.eiscp.raw("NTCRETURN");
       return uc.StatusCodes.Ok;
     }
@@ -229,14 +244,7 @@ export class PlayMediaCommandHandler {
         if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(true);
         setTuneInMenuBrowseFrozen(entityId, true, this.avrContexts);
         setTuneInMenuNowPlayingStation(entityId, tuneInMenuOption.title, this.avrContexts);
-        const alreadyInListMode = consumeTuneInListModeActive(entityId, this.avrContexts);
-        if (!alreadyInListMode) {
-          const playbackStatus = this.avrStateApi.getPlaybackStatus(entityId);
-          if (playbackStatus === "playing" || playbackStatus === "paused" || playbackStatus === "ff" || playbackStatus === "fr") {
-            await this.eiscp.command(setZonePrefix("network-usb list"));
-            await delay(netMenuDelay);
-          }
-        }
+        consumeTuneInListModeActive(entityId, this.avrContexts);
       } else {
         if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(false);
         if (!modern) {
@@ -249,6 +257,7 @@ export class PlayMediaCommandHandler {
         setTuneInMenuBrowseFrozen(entityId, false, this.avrContexts);
       }
 
+      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
       if (!modern) {
         log.info("%s [%s] legacy TuneIn selection '%s': NLSI%s", logSource, entityId, tuneInMenuOption.title, String(tuneInMenuOption.menuIndex).padStart(5, "0"));
         await this.eiscp.raw(`NLSI${String(tuneInMenuOption.menuIndex).padStart(5, "0")}`);
@@ -310,15 +319,9 @@ export class PlayMediaCommandHandler {
     const currentSubSource = this.avrStateApi.getSubSource(entityId);
     if (!isBrowseServiceActive(currentSource, currentSubSource, activeServiceId)) {
       await this.selectBrowseService(entityId, activeServiceId, setZonePrefix, netMenuDelay, { delayAfterSelect: true });
-    } else if (!modern && !selectedIsBrowsable) {
-      const alreadyInListMode = activeStore.consumeListModeActive(entityId, this.avrContexts);
-      if (!alreadyInListMode) {
-        const playbackStatus = this.avrStateApi.getPlaybackStatus(entityId);
-        if (["playing", "paused", "ff", "fr"].includes(playbackStatus)) {
-          await this.eiscp.command(setZonePrefix("network-usb list"));
-          await delay(netMenuDelay);
-        }
-      }
+    } else {
+      if (!modern && !selectedIsBrowsable) activeStore.consumeListModeActive(entityId, this.avrContexts);
+      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
     }
 
     let menuIndexToSelect = activeOption.menuIndex;

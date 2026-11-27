@@ -12,6 +12,7 @@ import { createDefaultParserEffects } from "./parserEffects.js";
 import { resolveIscpCommand } from "./iscpCommandResolver.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { createEiscpPacket, extractIscpMessage, extractAllIscpMessages } from "./eiscp-packet.js";
+import { ListRequestTracker } from "./listRequestTracker.js";
 import { buildMultiZoneVolumeCommands, buildMultiZoneMuteCommands } from "./eiscp-multi-zone.js";
 import { WAIT_FOR_CONNECT_TIMEOUT, CONNECTION_TIMEOUT } from "./constants.js";
 import type { AvrStateReader } from "./eiscp-command-parser.js";
@@ -92,6 +93,8 @@ export class EiscpDriver extends EventEmitter {
   private readonly pendingIncoming = new Map<string, DataPayload>();
   private incomingDrainScheduled = false;
   private tcpBuffer: Buffer = Buffer.alloc(0);
+  // Drops list pages that arrive after a navigation (review item 15 B1).
+  private readonly listRequests = new ListRequestTracker();
   private readonly commandParser: IscpCommandParser;
   private readonly commandWorkflow: EiscpCommandWorkflow;
 
@@ -267,6 +270,7 @@ export class EiscpDriver extends EventEmitter {
       .on("connect", () => {
         this.eiscp?.setTimeout(0); // no inactivity timeout on a live connection
         this.tcpBuffer = Buffer.alloc(0); // Clear any stale bytes from a previous connection.
+        this.listRequests.reset();
         this.isConnected = true;
         this.emit("connect"); // Emit connect event for waitForConnect()
       })
@@ -334,6 +338,11 @@ export class EiscpDriver extends EventEmitter {
             continue;
           }
 
+          if (command === "NLA" && this.listRequests.isStale(value)) {
+            log.info("%s dropped a late list page (NLA%s…): requested before the last navigation", logSource, value.slice(0, 6));
+            continue;
+          }
+
           if (command === "FLD" && value.slice(0, 12) === FLD_VOLUME_HEX_PREFIX) {
             continue;
           }
@@ -388,12 +397,9 @@ export class EiscpDriver extends EventEmitter {
       try {
         await prevQueue;
         if (this.isConnected && this.eiscp) {
-          if (typeof data === "string") {
-            this.eiscp.write(createEiscpPacket(data));
-          } else {
-            for (const cmd of data) {
-              this.eiscp.write(createEiscpPacket(cmd));
-            }
+          for (const cmd of typeof data === "string" ? [data] : data) {
+            this.eiscp.write(createEiscpPacket(cmd));
+            this.listRequests.noteSent(cmd.replace(/^![0-9a-zA-Z]/, ""));
           }
           this.lastSendTime = Date.now();
           await delay(this.config.sendDelay! ?? DEFAULT_QUEUE_THRESHOLD);

@@ -210,6 +210,27 @@ it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the
   expect(parser.parse("NLT", "0002000000040110040000Muziek")?.command).not.toBe("NLT_CONTEXT"); // Music Server
 });
 
+// Review item 15 B2: the UI type in the NLT header (char 3) tells the playback screen (2) from a list (0), session 3.
+it("IscpCommandParser records whether the AVR shows the playback screen or a list", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "tunein" });
+  const entityId = () => "TX-RZ50 192.168.2.103 main";
+  const parser = new IscpCommandParser(
+    entityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
+  const context = testAvrContexts.forEntity(entityId())!;
+
+  parser.parse("NLT", "0E22000000000001000E00");
+  expect(context.netScreen).toBe("playback");
+  parser.parse("NLT", "0E020000001A0500FF0E00Most Popular");
+  expect(context.netScreen).toBe("list");
+  parser.parse("NLT", "F3000003000C0000FFFF00NET");
+  expect(context.netScreen).toBe("list");
+});
+
 it("IscpCommandParser updates browse state from NLT headers per active subsource", async () => {
   const parserModule = await import("../src/eiscp-command-parser.js");
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };

@@ -86,6 +86,42 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
+  it("drops a list page that the AVR answers after a navigation (review item 15 B1)", async () => {
+    const pageFor = (seq: string, title: string) =>
+      createEiscpPacket(
+        `NLAX${seq}S000<?xml version="1.0" encoding="utf-8"?><response status="ok"><items offset="0" totalitems="1" ><item iconid="29" title="${title}" selectable="1" /></items></response>`
+      );
+    const { server, port } = await startServer((socket) => {
+      let pending: string | undefined;
+      socket.on("data", (data: Buffer) => {
+        const text = data.toString("utf8");
+        const late = /NLAL(\w{4})/.exec(text);
+        if (late && !pending) pending = late[1]; // hold the first page back
+        if (/NLAI/.test(text) && pending) {
+          socket.write(pageFor(pending, "Ovnimoon")); // answered after the select: late
+          pending = undefined;
+        }
+        const fresh = /NLAL(\w{4})0500/.exec(text);
+        if (fresh) socket.write(pageFor(fresh[1], "01 - Waterloo"));
+      });
+    });
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port }, testAvrContexts, testConfigStore);
+    const seen: string[] = [];
+    driver.on("data", (d: unknown) => seen.push(JSON.stringify(d)));
+
+    await driver.connect();
+    await driver.waitForConnect(1000);
+    await driver.raw("NLAL00430401680014");
+    await driver.raw("NLAI010004----");
+    await driver.raw("NLAL00440500000014");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(seen.some((d) => d.includes("Waterloo"))).toBe(true);
+    expect(seen.some((d) => d.includes("Ovnimoon"))).toBe(false);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
   it("shares one socket when connect is called concurrently", async () => {
     let connectionCount = 0;
     let accepted!: () => void;

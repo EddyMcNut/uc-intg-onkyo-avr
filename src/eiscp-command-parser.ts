@@ -387,6 +387,9 @@ export class IscpCommandParser {
     //   iiii = total item count (4 hex chars)                  — chars 8-11
     const entityId = this.getEntityId(result.zone);
 
+    const context = this.avrContexts.forEntity(entityId);
+    if (context && /^[0-9A-Fa-f]{2}[0-9]/.test(value)) context.netScreen = value[2] === "2" ? "playback" : "list";
+
     if (value.length >= 12) {
       const cursorHex = value.substring(4, 8);
       const countHex = value.substring(8, 12);

@@ -1236,6 +1236,45 @@ it("CommandSender play_media routes Tidal Back option to RETURN", async () => {
   expect(rawCalls).toEqual(["NTCRETURN"]);
 });
 
+// Review item 15 B2 (session-3 finding 3, 19:24:00): after playing, the AVR shows the playback screen; its first
+// NTCRETURN only returns to the list played from, which the browser already shows, so Back sends a second one.
+it("CommandSender play_media: Back on the playback screen returns to the list, then goes up", async () => {
+  const CommandSender = (await import("../src/commandSender.js")).CommandSender as any;
+  const { avrStateManager } = await import("./helpers/avrState.js");
+  const entityId = "M 1.2.3.66 main";
+  const rawCalls: string[] = [];
+  const context = testAvrContexts.get("M 1.2.3.66");
+  class MockEiscp {
+    public connected = true;
+    async connect() {}
+    async waitForConnect() {}
+    async command() {}
+    async raw(cmd: string) {
+      rawCalls.push(cmd);
+      if (cmd === "NTCRETURN") context.netScreen = "list";
+    }
+  }
+  const sender = new CommandSender(
+    { updateEntityAttributes: () => true } as any,
+    { avrs: [{ model: "M", ip: "1.2.3.66", zone: "main", netMenuDelay: 0 }] } as any,
+    new MockEiscp(),
+    avrStateManager,
+    {} as any,
+    testAvrContexts,
+    testMediaBrowser(avrStateManager)
+  );
+  avrStateManager.setSource(entityId, "net");
+  avrStateManager.setSubSource(entityId, "tidal");
+
+  context.netScreen = "playback";
+  await sender.sharedCmdHandler({ id: entityId } as any, uc.MediaPlayerCommands.PlayMedia, { media_id: "tidal:menu-back", media_type: "tidal://menu" } as any);
+  expect(rawCalls).toEqual(["NTCRETURN", "NTCRETURN"]);
+
+  rawCalls.length = 0; // on a list: one
+  await sender.sharedCmdHandler({ id: entityId } as any, uc.MediaPlayerCommands.PlayMedia, { media_id: "tidal:menu-back", media_type: "tidal://menu" } as any);
+  expect(rawCalls).toEqual(["NTCRETURN"]);
+});
+
 it("CommandSender play_media routes TuneIn Back option to RETURN", async () => {
   const senderModule = await import("../src/commandSender.js");
   const avrStateModule = await import("../src/avrState.js");
@@ -1318,9 +1357,18 @@ describe("CommandSender play_media with legacy network navigation", () => {
     return { sender, eiscp, entityId, avrStateManager, store };
   }
 
-  it("switches to list mode before selecting a track while playing, and freezes the browse list", async () => {
+  // Review item 15 B2 (session-3 finding 4): on the playback screen a select does nothing, so the AVR first goes back
+  // to the list (NTCRETURN); NTCLIST is not sent (on a list it switched to the playback screen).
+  it("on the playback screen, returns to the list before selecting a track, and freezes the browse list", async () => {
     const { sender, eiscp, entityId, avrStateManager, store } = await setup("1.2.3.21", "tidal");
     avrStateManager.setPlaybackStatus(entityId, "playing");
+    const context = testAvrContexts.forEntity(entityId)!;
+    context.netScreen = "playback";
+    const raw = eiscp.raw.bind(eiscp);
+    eiscp.raw = async (cmd: string) => {
+      await raw(cmd);
+      if (cmd === "NTCRETURN") context.netScreen = "list"; // the AVR shows the list played from
+    };
 
     const status = await sender.sharedCmdHandler(new uc.MediaPlayer(entityId, { en: entityId }, {}), uc.MediaPlayerCommands.PlayMedia, {
       media_id: "tidal:menu:4:Song%20-%20Artist",
@@ -1328,9 +1376,23 @@ describe("CommandSender play_media with legacy network navigation", () => {
     } as any);
 
     expect(status).toBe(uc.StatusCodes.Ok);
-    expect(eiscp.commands).toEqual(["network-usb list"]);
-    expect(eiscp.rawCommands).toEqual(["NLSI00004"]);
+    expect(eiscp.commands).toEqual([]);
+    expect(eiscp.rawCommands).toEqual(["NTCRETURN", "NLSI00004"]);
     expect(store.getBrowseState(entityId, testAvrContexts)).toMatchObject({ browseListFrozen: true, nowPlayingTitle: "Song - Artist" });
+  });
+
+  it("on a list while playing, selects directly (no NTCLIST)", async () => {
+    const { sender, eiscp, entityId, avrStateManager } = await setup("1.2.3.23", "tidal");
+    avrStateManager.setPlaybackStatus(entityId, "playing");
+    testAvrContexts.forEntity(entityId)!.netScreen = "list";
+
+    await sender.sharedCmdHandler(new uc.MediaPlayer(entityId, { en: entityId }, {}), uc.MediaPlayerCommands.PlayMedia, {
+      media_id: "tidal:menu:4:Song%20-%20Artist",
+      media_type: "tidal://menu"
+    } as any);
+
+    expect(eiscp.commands).toEqual([]);
+    expect(eiscp.rawCommands).toEqual(["NLSI00004"]);
   });
 
   it("does not switch to list mode again when it is already active", async () => {

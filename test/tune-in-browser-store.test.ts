@@ -38,12 +38,14 @@ describe("tuneInBrowserStore", () => {
     expect(state.captureMyPresets).toBe(true);
   });
 
-  it("setTuneInBrowseContextState clears presets when entering my presets", () => {
+  it("setTuneInBrowseContextState keeps the presets when My Presets is entered again (review item 28)", () => {
     const id = "D 1.2.3.4 main";
     const state = store.getTuneInBrowseState(id);
     state.presetsByMenuIndex.set(1, { presetIndex: 1 } as any);
+    store.setTuneInBrowseContextState(id, "TuneIn Radio");
     store.setTuneInBrowseContextState(id, "my presets");
-    expect(state.presetsByMenuIndex.size).toBe(0);
+    expect(state.presetsByMenuIndex.size).toBe(1);
+    expect(state.captureMyPresets).toBe(true);
   });
 
   it("addTuneInPreset does nothing for invalid entityId", () => {

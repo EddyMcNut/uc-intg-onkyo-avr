@@ -28,7 +28,8 @@ async function finish<T>(promise: Promise<T>): Promise<T> {
 // Exercise the real driver workflow, command handler, browse handler and
 // ingestion against a stateful AVR: an index always applies to its CURRENT
 // menu. A wrong TOP/SELECT/RETURN therefore changes the result, not just a spy.
-function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets" = "full", presetPosition = 1) {
+// `listReplyDelay`: ms until the AVR answers an NLAL (the real TX-RZ50: ~7 ms per item, 156 stations ~1.07 s).
+function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets" = "full", presetPosition = 1, listReplyDelay = 0) {
   testConfigStore.get.mockReturnValue({
     avrs: [{ model: "TX-RZ50", ip: "192.0.2.103", zone: "main", networkNavigationMode: mode, tuneinMenuStyle: style, tuneinPresetPosition: presetPosition, netMenuDelay: 0 }]
   } as any);
@@ -97,13 +98,12 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
       else if (menu === "presets" || menu === "country") playing = rows()[index - 1] ?? "unexpected station";
     } else if (command.startsWith("NLAL")) {
       const offset = parseInt(command.slice(10, 14), 16);
-      adapter.handleNla(
-        entityId,
-        `<items offset="${offset}">${rows()
-          .slice(offset)
-          .map((title) => `<item title="${title.replace(/&/g, "&amp;")}"/>`)
-          .join("")}</items>`
-      );
+      const payload = `<items offset="${offset}">${rows()
+        .slice(offset)
+        .map((title) => `<item title="${title.replace(/&/g, "&amp;")}"/>`)
+        .join("")}</items>`;
+      if (listReplyDelay > 0) setTimeout(() => adapter.handleNla(entityId, payload), listReplyDelay);
+      else adapter.handleNla(entityId, payload);
     }
   });
 
@@ -176,6 +176,20 @@ describe("v0.8.10 legacy TuneIn navigation", () => {
     await avr.browse(TUNEIN_MENU_BACK_ID);
     expect(avr.getMenu()).toBe("location");
     expect(listTuneInMenuOptions(entityId, testAvrContexts).map((item) => item.title)).toEqual(countries);
+  });
+
+  // Review item 15 B3 (session-3 finding 5, 19:28:54): the list's layer is known from its NLT, so the integration asks
+  // that layer once and waits for the (slow) whole-list reply; it answered the Remote with the NLS rows before it.
+  it("asks the list's own layer for the rest of a long list and waits for the reply", async () => {
+    const avr = setup("legacy", "full", 1, 500); // longer than the old pacing of one layer probe
+    await finish(avr.adapter.onServiceEntered(entityId, [entityId], [entityId]));
+    await avr.browse(TUNEIN_MENU_ROOT_ID);
+    avr.commands.length = 0;
+
+    const location = (await avr.browse("tunein:menu:6:By%20Location")) as uc.BrowseResult;
+
+    expect(avr.commands.filter((cmd) => cmd.startsWith("NLAL"))).toEqual([expect.stringMatching(/^NLAL....02000A03E7$/)]);
+    expect(location.media!.items?.slice(2).map((item) => item.title)).toEqual(countries);
   });
 
   it("shows and plays stations inside Full Menu's My Presets instead of preserving stale root rows", async () => {

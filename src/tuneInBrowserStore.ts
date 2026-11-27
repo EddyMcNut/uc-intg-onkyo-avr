@@ -45,17 +45,15 @@ export class TuneInPresetStore {
     return this.browseState;
   }
 
+  // The list the AVR shows (its NLT title); presets are taken in only while it is My Presets. Entering My Presets
+  // again keeps them: a preset play goes TuneIn Radio → My Presets each time, and the AVR then shows only ten NLS rows,
+  // so clearing here left 10 of 16 presets (virtual AVR, items 25–29 replay, review item 28). They are refreshed on a
+  // fresh TuneIn entry (`clearPresets`, item 24).
   setContext(title: string): void {
     const state = this.browseState;
     const normalized = title.trim().toLowerCase();
-    const enteringMyPresets = normalized === "my presets" && state.contextTitle !== normalized;
     state.contextTitle = normalized;
     state.captureMyPresets = normalized === "my presets";
-
-    if (enteringMyPresets && !state.browseListFrozen) {
-      state.presetsByMenuIndex.clear();
-      state.presetIndexByTitle.clear();
-    }
   }
 
   add(title: string, stationKey: string, rawLabel: string, thumbnailResolver: (state: TuneInBrowseState, title: string) => string, reportedIndex?: number): void {
