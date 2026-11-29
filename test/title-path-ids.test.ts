@@ -103,6 +103,21 @@ describe("NetPathTracker", () => {
     expect(t.path(TUNEIN_SERVICE_ID)).toEqual([seg("By Location")]);
   });
 
+  // After a (re)connect the AVR may be deep in a menu: its NLT gives that list's title only, not its parents.
+  // Taken as the whole path, TuneIn Dublin (layer 05) became the path "Dublin" instead of By Location/Europe/
+  // Ireland/Dublin, and the ids built from it named a list that is not there.
+  it("leaves the path unknown for a list whose parents it has not seen, until the AVR shows them", () => {
+    const t = new NetPathTracker();
+    t.onListHeader(TUNEIN_SERVICE_ID, 5, "Dublin");
+    expect(t.path(TUNEIN_SERVICE_ID)).toBeUndefined();
+    t.onListHeader(TUNEIN_SERVICE_ID, 6, "Spin 1038");
+    expect(t.path(TUNEIN_SERVICE_ID)).toBeUndefined();
+    // A first-level list names its own path; from there on the path is known again.
+    t.onListHeader(TUNEIN_SERVICE_ID, 2, "By Location");
+    t.onListHeader(TUNEIN_SERVICE_ID, 3, "Europe");
+    expect(t.path(TUNEIN_SERVICE_ID)).toEqual([seg("By Location"), seg("Europe")]);
+  });
+
   it("knows the services by their NET code", () => {
     expect(["00", "0E", "12", "1B", "F3"].map(browseServiceOfNetCode)).toEqual(["music-server", "tunein", "deezer", "tidal", undefined]);
   });

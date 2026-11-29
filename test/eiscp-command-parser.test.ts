@@ -210,6 +210,20 @@ it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the
   expect(parser.parse("NLT", "0002000000040110040000Muziek")?.command).not.toBe("NLT_CONTEXT"); // Music Server
 });
 
+// Main Menu on Music Server: NSV000, the AVR shows the NET top list (12 services) for a moment, then Music Server's
+// own list (1 item). The NET list's count was taken as Music Server's: the Remote got a count of 14 for 3 items.
+it("IscpCommandParser does not take the NET top list's header as the current service's list", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "music-server" });
+  const musicServerState = { harvestMode: false, browseListFrozen: false, totalListItemCount: 0, nlsCursorOffset: 0, nlsLayerNumber: 0 };
+  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, createParserEffects({ musicServer: { getBrowseState: () => fakeMenuState(musicServerState) } }, testAvrContexts), testAvrContexts);
+
+  parser.parse("NLT", "F3000003000C0000FFFF00NET");
+  expect(musicServerState).toMatchObject({ totalListItemCount: 0, nlsCursorOffset: 0, nlsLayerNumber: 0 });
+  parser.parse("NLT", "0001000000010100040000Music Server");
+  expect(musicServerState).toMatchObject({ totalListItemCount: 1, nlsLayerNumber: 1 });
+});
+
 // The UI type in the NLT header (char 3) tells the playback screen (2) from a list (0), as the TX-RZ50 sends it.
 it("IscpCommandParser records whether the AVR shows the playback screen or a list", async () => {
   const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };

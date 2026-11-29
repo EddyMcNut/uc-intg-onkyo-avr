@@ -1,3 +1,4 @@
+import { PRESET_BAND_DAB } from "./avrInfoStore.js";
 import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { IntegrationConfig, findAvrConfig, type ConfigSource } from "./configManager.js";
@@ -23,6 +24,8 @@ export class ZoneAgnosticUpdateProcessor {
   public static readonly ZONE_AGNOSTIC_COMMANDS = new Set<string>(["IFA", "DSN", "NST", "NLT", "NLT_CONTEXT", "NLS", "NLA", "FLD", "NTM", "metadata", "avr-info"]);
 
   private readonly mediaStateStore = new ZoneAgnosticMediaStateStore();
+  // Per physical AVR: the DAB station name the preset slot was last asked for (see handleDsn).
+  private readonly slotAskedForStation = new Map<string, string>();
   private readonly tuneInPreloader: TuneInPreloader;
   private readonly mediaRenderer: ZoneMediaRenderer;
   private readonly serviceAdapters: ZoneAgnosticServiceAdapter[];
@@ -224,23 +227,34 @@ export class ZoneAgnosticUpdateProcessor {
 
   async handleDsn(sourceEntityId: string, stationName: string, eventZone: string): Promise<void> {
     this.state.setSource(sourceEntityId, "dab", this.eiscpInstance, eventZone, this.driver);
+    const physicalAvrId = this.getPhysicalAvrId(sourceEntityId);
+    // While tuning to a preset the AVR first sends an empty DSN, then the name: an empty DSN leaves the selection.
+    // A name that is no DAB preset does not tell whether the AVR left the preset: stations change their name (the
+    // preset "SkyRadio" broadcasting "Sky Xmas"). The slot does tell, so the AVR is asked for it and its PRS answer
+    // sets or clears the selection.
+    const name = stationName.trim();
+    const label = name ? this.avrContexts.get(physicalAvrId).tunerPresets.labelForName(name, PRESET_BAND_DAB) : undefined;
 
-    const affectedZones = this.state.getEntitiesByPhysicalAvrAndSource(this.getPhysicalAvrId(sourceEntityId), "dab");
+    const affectedZones = this.state.getEntitiesByPhysicalAvrAndSource(physicalAvrId, "dab");
     for (const zoneEntityId of affectedZones) {
       this.mediaStateStore.updateNowPlaying(zoneEntityId, "dab", {
         station: stationName,
         artist: "DAB Radio"
       });
-      // While tuning to a preset the AVR first sends an empty DSN, then the name: an empty DSN leaves the selection;
-      // an unknown station name clears it.
-      if (stationName.trim() !== "") {
-        const physicalAvrId = this.getPhysicalAvrId(zoneEntityId);
-        const preset = this.avrContexts.get(physicalAvrId).tunerPresets.findByName(stationName);
+      if (label) {
         this.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-          [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
+          [uc.SelectAttributes.CurrentOption]: label
         });
       }
       await this.renderZoneMedia(zoneEntityId, true);
+    }
+
+    // Asked once per name: the AVR repeats the same DSN (in bursts, and on every state query).
+    if (label) {
+      this.slotAskedForStation.delete(physicalAvrId);
+    } else if (name && affectedZones.length > 0 && this.slotAskedForStation.get(physicalAvrId) !== name) {
+      this.slotAskedForStation.set(physicalAvrId, name);
+      await this.eiscpInstance.raw("PRSQSTN");
     }
 
     log.info("%s DAB station set to %s (updated %d zone(s))", logSource, stationName, affectedZones.length);

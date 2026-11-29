@@ -54,6 +54,23 @@ describe("handlePreset", () => {
     await handlers.preset(avrUpdates, "entity1", "main");
     expect(receiver.avrPreset).toBe("FM 101.5");
   });
+
+  // The PRS the AVR reports (also its answer to PRSQSTN) decides the tuner presets selection: the slot is reliable,
+  // the station name is not (the preset "SkyRadio" broadcasting "Sky Xmas").
+  it("selects the option of the reported slot, with its band for a name on two bands, and clears for an empty slot", async () => {
+    const { receiver, driverMock } = await makeReceiver();
+    testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets.set([
+      { slot: 24, name: "SkyRadio", band: "2", freq: "0" },
+      { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+      { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+    ]);
+    const handlers = (receiver as any).eventHandlers;
+    const prs = (slot: number) => ({ command: "preset", argument: slot, zone: "main", iscpCommand: `PRS${slot.toString(16)}`, host: "192.168.2.103", port: 60128, model: "TX-RZ50" });
+    for (const slot of [24, 40, 22, 7]) await handlers.preset(prs(slot), "TX-RZ50 192.168.2.103 main", "main");
+
+    const selections = (driverMock.updateEntityAttributes.mock.calls as any[][]).filter(([id]) => String(id).endsWith("_tuner_presets")).map(([, attrs]) => attrs.current_option);
+    expect(selections).toEqual(["SkyRadio", "STRKSTAD (FM)", "STRKSTAD (DAB)", ""]);
+  });
 });
 
 describe("handleAudioMuting", () => {

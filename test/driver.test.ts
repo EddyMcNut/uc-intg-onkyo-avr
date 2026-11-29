@@ -937,7 +937,23 @@ describe("OnkyoDriver", () => {
       expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", "driver:", "TX-RZ50_1.2.3.4", "NPO FunX", 12, "2", "0C");
     });
 
-    it("sends the slot on the current band for a station on several slots ", async () => {
+    it("sends the slot of a band option, whatever the current band", async () => {
+      const driver = await createDriverWithPresets();
+      const raw = vi.fn().mockResolvedValue(undefined);
+      (driver as any).avrContexts.get("TX-RZ50_1.2.3.4").tunerPresets.set([
+        { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+        { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+      ]);
+      vi.spyOn((driver as any).avrStateApi, "getSource").mockReturnValue("dab");
+
+      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (FM)");
+      expect(raw).toHaveBeenLastCalledWith("PRS28");
+      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (DAB)");
+      expect(raw).toHaveBeenLastCalledWith("PRS16");
+    });
+
+    // An activity saved with the option "STRKSTAD" (before names on two bands got one) still works.
+    it("sends the slot on the current band for a station name without band", async () => {
       const driver = await createDriverWithPresets();
       const raw = vi.fn().mockResolvedValue(undefined);
       (driver as any).avrContexts.get("TX-RZ50_1.2.3.4").tunerPresets.set([
@@ -951,7 +967,8 @@ describe("OnkyoDriver", () => {
       expect(raw).toHaveBeenLastCalledWith("PRS28");
 
       getSource.mockReturnValue("dab");
-      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD");
+      // The select then shows the option of that slot, not the old name.
+      await expect((driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD")).resolves.toBe("STRKSTAD (DAB)");
       expect(raw).toHaveBeenLastCalledWith("PRS16");
       expect(getSource).toHaveBeenCalledWith("TX-RZ50_1.2.3.4_main");
     });

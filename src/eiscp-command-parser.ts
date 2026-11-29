@@ -43,6 +43,9 @@ export interface CommandResult {
 type CommandHandler = (value: string, command: string, result: CommandResult) => CommandResult;
 
 // Parses raw ISCP command strings into structured CommandResult objects; owns current metadata state.
+// NLT service id of the NET top list (the list of network services), see the NLT/NMS service icons.
+const NET_TOP_SERVICE_ICON = "F3";
+
 export class IscpCommandParser {
   private currentMetadata: Metadata = {};
   // The last NRI document dumped to the debug log. The parser belongs to one AVR connection, and the AVR repeats the
@@ -402,7 +405,12 @@ export class IscpCommandParser {
         const cursorOffset = parseInt(cursorHex, 16);
         const totalCount = parseInt(countHex, 16);
         const layerNumber = /^[0-9A-Fa-f]{2}$/.test(layerHex) ? parseInt(layerHex, 16) : 0;
-        this.effects.applyListHeader(entityId, this.stateReader.getSubSource(entityId), { cursorOffset, totalCount, layerNumber });
+        // The NET top list (service F3, the services themselves) is no list of the current service. Selecting a
+        // service often shows it for a moment first (NSV000: "NET", 12 items, then Music Server's own list, 1
+        // item); taken as the service's list, the browse answer could be built with its count (14 for 3 items).
+        if (value.slice(0, 2).toUpperCase() !== NET_TOP_SERVICE_ICON) {
+          this.effects.applyListHeader(entityId, this.stateReader.getSubSource(entityId), { cursorOffset, totalCount, layerNumber });
+        }
       }
     }
 

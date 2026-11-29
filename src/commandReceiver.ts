@@ -12,7 +12,7 @@ import log, { getLogLevel } from "./loggers.js";
 import { ZoneAgnosticUpdateProcessor } from "./zoneAgnosticUpdateProcessor.js";
 import { SENSOR_SUFFIXES } from "./sensorSuffixes.js";
 import { diracServiceKeyToOption } from "./diracSelect.js";
-import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX } from "./constants.js";
+import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX, AV_INFO_REQUERY_PLAYBACK_DELAY } from "./constants.js";
 import type { AvrStateApi } from "./types.js";
 import { findLearnedListeningModeName, getLearnedListeningModes, learnListeningMode } from "./learnedListeningModeStore.js";
 import {
@@ -55,8 +55,11 @@ export class CommandReceiver {
   private zoneAgnosticProcessor: ZoneAgnosticUpdateProcessor;
   private zoneAgnosticHandlers: Record<string, ZoneAgnosticHandler>;
   private avInfoRequeryTimer: ReturnType<typeof setTimeout> | null = null;
-  // Re-queries scheduled since the last known format, input change or listening-mode change.
+  // Re-queries scheduled since the last known format, input change, listening-mode change or start of playback.
   private avInfoRequeryCount = 0;
+  // The last audio input format and NET playback status the AVR reported (see the NST handler).
+  private lastAudioInputValue = "";
+  private lastPlayback = "";
   private onAvrInfo?: (entityId: string) => void;
   private readonly pendingListeningModeCodes = new Map<string, string>();
 
@@ -96,8 +99,17 @@ export class CommandReceiver {
       NLT: async (avrUpdates, entityId, eventZone) => {
         await this.zoneAgnosticProcessor.handleNlt(entityId, avrUpdates.argument.toString(), eventZone);
       },
-      NST: async (avrUpdates, entityId) => {
-        await this.zoneAgnosticProcessor.handleNst(entityId, avrUpdates.argument.toString());
+      NST: async (avrUpdates, entityId, eventZone) => {
+        const playback = avrUpdates.argument.toString();
+        await this.zoneAgnosticProcessor.handleNst(entityId, playback);
+        // A network service reports the audio input as 'N/A' until its stream plays, and sends no IFA by itself when
+        // it starts (TuneIn: 'N/A' at the input switch, 'NETWORK' ~0.4 s after NST turned to playing). The re-queries
+        // after the switch may be used up by then (a station chosen later), so the start of playback allows new ones.
+        if (playback === "playing" && this.lastPlayback !== "playing" && isTransientAudioFormat(this.lastAudioInputValue)) {
+          this.resetAvInfoRequery();
+          this.maybeScheduleAvInfoRequery(this.lastAudioInputValue, eventZone, AV_INFO_REQUERY_PLAYBACK_DELAY);
+        }
+        this.lastPlayback = playback;
       },
       NLT_CONTEXT: async (avrUpdates, entityId) => {
         await this.zoneAgnosticProcessor.handleNltContext(entityId, avrUpdates.argument.toString());
@@ -207,13 +219,13 @@ export class CommandReceiver {
   }
 
   // Schedule a delayed re-query so the sensor reflects the final stable value instead of staying stuck at UNKNOWN. Cancels the timer if a known format arrives before it fires.
-  // At most AV_INFO_REQUERY_MAX in a row: a format that stays transient (NET sources report 'N/A' while playing) is
-  // the final value. A known format, an input change or a listening-mode change allows new re-queries.
-  private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string): void {
-    const lower = audioInputValue.toLowerCase();
-    const isTransient = lower === "unknown" || lower === "n/a" || lower === "---" || lower === "";
-
-    if (!isTransient) {
+  // At most AV_INFO_REQUERY_MAX in a row: a format that stays transient (a NET source that is not playing) is the
+  // final value. A known format, an input change, a listening-mode change or the start of playback allows new
+  // re-queries.
+  // Only events schedule it (an IFA reply, the start of playback): no timer repeats by itself.
+  private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string, delayMs = AV_INFO_REQUERY_DELAY): void {
+    this.lastAudioInputValue = audioInputValue;
+    if (!isTransientAudioFormat(audioInputValue)) {
       this.resetAvInfoRequery();
       return;
     }
@@ -236,7 +248,7 @@ export class CommandReceiver {
       } catch (err) {
         log.warn("%s Failed to re-query AV info after transient format: %s", logSource, err);
       }
-    }, AV_INFO_REQUERY_DELAY);
+    }, delayMs);
   }
 
   private resetAvInfoRequery(): void {
@@ -324,25 +336,10 @@ export class CommandReceiver {
       return;
     }
     const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    const station = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets.findNameBySlot(avrUpdates.argument) : undefined;
-    if (!station) {
-      this.driver.updateEntityAttributes(`${entityId}_tuner_presets`, {
-        [SelectAttributes.CurrentOption]: ""
-      });
-      return;
-    }
-    log.debug("%s [%s] Tuner preset slot %d is '%s'", logSource, entityId, avrUpdates.argument, station);
-    this.updateTunerPresetSelection(entityId, station);
-  }
-
-  private updateTunerPresetSelection(entityId: string, stationName: string): void {
-    const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    if (!physicalAVR) {
-      return;
-    }
-    const preset = this.avrContexts.get(physicalAVR).tunerPresets.findByName(stationName);
+    const label = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets.labelBySlot(avrUpdates.argument) : undefined;
+    if (label) log.debug("%s [%s] Tuner preset slot %d is '%s'", logSource, entityId, avrUpdates.argument, label);
     this.driver.updateEntityAttributes(`${entityId}_tuner_presets`, {
-      [SelectAttributes.CurrentOption]: preset?.name ?? ""
+      [SelectAttributes.CurrentOption]: label ?? ""
     });
   }
 
@@ -351,12 +348,15 @@ export class CommandReceiver {
     const displaySource = aliases[0];
     const physicalAvr = physicalAvrIdFromEntityId(entityId);
     const source = physicalAvr ? resolveCanonicalInputSource(physicalAvr, displaySource, this.avrContexts) : displaySource;
+    const previousSource = this.avrStateApi.getSource(entityId);
     this.avrStateApi.setSource(entityId, source, this.eiscpInstance, eventZone, this.driver);
     this.driver.updateEntityAttributes(entityId, {
       [uc.MediaPlayerAttributes.Source]: displaySource
     });
     log.info("%s [%s] input-selector (source) set to: %s (canonical: %s)", logSource, entityId, displaySource, source);
-    this.resetAvInfoRequery();
+    // Only a real input change: the AVR answers its own SLIQSTN with the same input right after an 'N/A', and
+    // resetting then cancelled the re-query just scheduled for it.
+    if (previousSource !== source) this.resetAvInfoRequery();
     const avrConfig = this.config.avrs?.find((avr) => buildPhysicalAvrId(avr.model, avr.ip) === physicalAvr);
     this.driver.updateEntityAttributes(`${entityId}_input_selector`, {
       [SelectAttributes.CurrentOption]: avrConfig && physicalAvr ? displayInputSourceOption(avrConfig, physicalAvr, displaySource, this.avrContexts) : displaySource
@@ -551,4 +551,9 @@ export class CommandReceiver {
   public cleanup(): void {
     this.resetAvInfoRequery();
   }
+}
+
+// Audio input formats the AVR reports while it has no stable one yet (switching, a NET source not playing).
+function isTransientAudioFormat(value: string): boolean {
+  return ["unknown", "n/a", "---", ""].includes(value.toLowerCase());
 }

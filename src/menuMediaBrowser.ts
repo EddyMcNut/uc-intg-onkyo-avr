@@ -3,7 +3,7 @@ import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
 import { createServiceThumbnails } from "./serviceThumbnails.js";
 import { parseIndexedMenuEntry, getXmlOffset, parseXmlItems } from "./menuEntryParser.js";
-import { type MenuBrowseOption, type ResolvedMenuOption } from "./menuBrowseState.js";
+import { canPlaceNlsWindow, type MenuBrowseOption, type ResolvedMenuOption } from "./menuBrowseState.js";
 import { isBrowseServiceId } from "./browseServiceContract.js";
 import { pathMediaIdsOf, resolvePathMediaId, segmentsOf, type PathSegment } from "./titlePathIds.js";
 import { type MenuBrowseStore } from "./menuBrowseStore.js";
@@ -127,9 +127,9 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     }
 
     const browseState = store.getBrowseState(entityId, contexts);
-    const cursorOffset = browseState?.nlsCursorOffset ?? 0;
-    const windowStart = Math.max(0, cursorOffset - 9);
-    const absoluteMenuIndex = windowStart + parsed.menuIndex + 1;
+    // Rows of a window whose place in the list is unknown are left to the NLAL pages, which carry their offset.
+    if (!canPlaceNlsWindow(browseState)) return;
+    const absoluteMenuIndex = parsed.menuIndex + 1;
     if (isExcludedTitle(title)) {
       browseState?.skippedMenuIndexes.add(absoluteMenuIndex);
       return;

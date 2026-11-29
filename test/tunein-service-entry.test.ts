@@ -137,9 +137,13 @@ describe("handleDsn and the tuner preset selection", () => {
     );
     state.setPowerState(ENTITY, "on");
     state.setSource(ENTITY, "dab");
-    testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets.set([{ slot: 21, name: "Sublime", band: "2", freq: "0" }]);
+    testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets.set([
+      { slot: 21, name: "Sublime", band: "2", freq: "0" },
+      { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+      { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+    ]);
     const presetUpdates = () => updates.filter(([id]) => id.endsWith("_tuner_presets")).map(([, a]) => a.current_option);
-    return { processor, presetUpdates };
+    return { processor, presetUpdates, raw: eiscp.raw };
   }
 
   it("an empty DSN leaves the selection, the name then sets it", async () => {
@@ -149,9 +153,28 @@ describe("handleDsn and the tuner preset selection", () => {
     expect(presetUpdates()).toEqual(["Sublime"]);
   });
 
-  it("an unknown station name clears it (another station)", async () => {
+  it("a name on two bands selects its DAB option", async () => {
     const { processor, presetUpdates } = dabProcessor();
+    await processor.handleDsn(ENTITY, "STRKSTAD        ", "main");
+    expect(presetUpdates()).toEqual(["STRKSTAD (DAB)"]);
+  });
+
+  // The preset "SkyRadio" (slot 24) broadcast the name "Sky Xmas": clearing on an unknown name emptied the select
+  // right after PRS had set it. Whether the AVR is still on the preset is asked instead (PRSQSTN; the PRS answer
+  // sets or clears the selection).
+  it("a name that is no preset leaves the selection and asks the AVR for its preset slot, once per name", async () => {
+    const { processor, presetUpdates, raw } = dabProcessor();
+    await processor.handleDsn(ENTITY, "Sky Xmas        ", "main");
+    await processor.handleDsn(ENTITY, "Sky Xmas        ", "main");
+    await processor.handleDsn(ENTITY, "Sky Xmas        ", "main");
+    expect(presetUpdates()).toEqual([]);
+    expect((raw.mock.calls as unknown[][]).filter(([cmd]) => cmd === "PRSQSTN")).toHaveLength(1);
+
+    // Another unknown name asks again; after a known name the same unknown name asks again too.
     await processor.handleDsn(ENTITY, "Some Station", "main");
-    expect(presetUpdates()).toEqual([""]);
+    await processor.handleDsn(ENTITY, "Sublime", "main");
+    await processor.handleDsn(ENTITY, "Sky Xmas", "main");
+    expect((raw.mock.calls as unknown[][]).filter(([cmd]) => cmd === "PRSQSTN")).toHaveLength(3);
+    expect(presetUpdates()).toEqual(["Sublime"]);
   });
 });

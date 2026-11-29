@@ -26,7 +26,9 @@ export class SelectEntityHandler {
     // Optional: translate a UI option label to the eiscp argument sent to the AVR (default: identity).
     private readonly optionToArg: (option: string) => string = (o) => o,
     // Optional: send a selection to the AVR in a way the command table cannot express. Defaults to `eiscp.command()` with the configured command and `optionToArg`.
-    private readonly sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<void>
+    // Sends the option itself; may return the option it resolved to (e.g. a tuner preset saved without its band) so
+    // the select shows one of its own options.
+    private readonly sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<string | void>
   ) {
     // Derive "listeningModeHandler:" / "inputSelectorHandler:" from the suffix.
     this.logSource = entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
@@ -95,7 +97,7 @@ export class SelectEntityHandler {
 
       log.info("%s [%s] Setting %s to: %s", this.logSource, entity.id, this.logLabel.toLowerCase(), newOption);
       if (this.sendOptionToAvr) {
-        await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption);
+        newOption = (await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption)) || newOption;
       } else {
         await physicalConnection.eiscp.command({
           zone: instance.config.zone,

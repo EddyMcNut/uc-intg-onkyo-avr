@@ -27,6 +27,8 @@ flowchart LR
 
 Outbound commands are queued by `EiscpDriver`. Inbound AVR events are parsed, emitted as `data` events, and applied to entity state by `CommandReceiver` and its processors.
 
+There is no polling: the integration only queries the AVR in response to an event (connection, subscription, input change, start of playback, a transient reply such as `N/A`), each such follow-up is capped, and no timer repeats by itself.
+
 ## Configuration and zones
 
 ### Schema
@@ -168,6 +170,7 @@ The command result means that the command was accepted or queued. The authoritat
 ### State and service modules
 
 - `avrInfoStore`, `inputSourceStore`, `tunerPresetStore` — learned AVR data.
+- `NetPathTracker` — where the AVR is in each network service's menu, taken from its list headers; the basis for the title-path media ids.
 - TuneIn, Tidal, Deezer and Music Server browser modules — service-specific browsing state and behavior.
 - `ZoneAgnosticMediaStateStore` and `ZoneMediaRenderer` — shared playback metadata and artwork.
 

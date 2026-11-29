@@ -207,6 +207,17 @@ describe("handleFld and the tuner preset selection on FM", () => {
     expect(presetUpdates()).toEqual([]);
   });
 
+  it("a name the AVR also has on DAB selects the FM option", async () => {
+    const { router, presetUpdates } = await fmRouter();
+    const deps = (router as any).deps;
+    deps.avrContexts.get("M 1.2.3.4").tunerPresets.set([
+      { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+      { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+    ]);
+    await router.handleFld("M 1.2.3.4 main", "STRKSTAD", "main");
+    expect(presetUpdates()).toEqual(["STRKSTAD (FM)"]);
+  });
+
   it("a frequency (manual tuning) that is no preset clears it", async () => {
     const { router, presetUpdates } = await fmRouter();
     await router.handleFld("M 1.2.3.4 main", "87.50 MHz", "main");

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { normalizeTunerPresets, tunerBandOfSource, tunerPresetCommandValue, type AvrTunerPreset } from "../src/tunerPresetStore.js";
+import { normalizeTunerPresets, presetBandLabel, tunerBandOfSource, tunerPresetCommandValue, type AvrTunerPreset } from "../src/tunerPresetStore.js";
 import { AvrContextRegistry } from "../src/avrContext.js";
 
 const AVR = "TX-RZ50 1.2.3.4";
@@ -20,7 +20,7 @@ describe("tunerPresetStore", () => {
   it("keeps the stations in AVR slot order and drops empty slots", () => {
     const presets = normalizeTunerPresets([preset(12, "NPO FunX  "), preset(1, "R10 80s   "), preset(26, "   "), preset(13, ""), preset(28, "STRKSTAD", "1", "107.20")]);
 
-    expect(presets.map((p) => [p.slot, p.name])).toEqual([
+    expect(presets.map((p) => [p.slot, p.label])).toEqual([
       [1, "R10 80s"],
       [12, "NPO FunX"],
       [28, "STRKSTAD"]
@@ -31,11 +31,29 @@ describe("tunerPresetStore", () => {
     expect(normalizeTunerPresets([preset(0, "Zero"), preset(-1, "Negative"), preset(1.5, "Fraction"), preset(Number.NaN, "Broken")])).toEqual([]);
   });
 
-  it("keeps the first slot of a station name reported more than once", () => {
-    // The same station once on DAB and once on FM cannot be told apart in a dropdown of names.
-    const presets = normalizeTunerPresets([preset(16, "STRKSTAD"), preset(28, "STRKSTAD", "1", "107.20"), preset(4, "strkstad")]);
+  it("keeps the first slot of a station name repeated on one band", () => {
+    // Two DAB slots with the same name cannot be told apart in a dropdown, so the lowest slot is the option.
+    const presets = normalizeTunerPresets([preset(16, "STRKSTAD"), preset(4, "strkstad")]);
 
-    expect(presets).toEqual([{ slot: 4, name: "strkstad", band: "2", freq: "0" }]);
+    expect(presets).toEqual([{ slot: 4, name: "strkstad", band: "2", freq: "0", label: "strkstad" }]);
+  });
+
+  it("offers a name the AVR has on several bands once per band, with the band", () => {
+    // STRKSTAD on DAB slot 22 and on FM slot 40: with one option "STRKSTAD" only one of them could be chosen.
+    const presets = normalizeTunerPresets([preset(40, "STRKSTAD", "1", "107.20"), preset(22, "STRKSTAD"), preset(30, "STRKSTAD"), preset(5, "Veronica")]);
+
+    expect(presets.map((p) => [p.slot, p.label])).toEqual([
+      [5, "Veronica"],
+      [22, "STRKSTAD (DAB)"],
+      [40, "STRKSTAD (FM)"]
+    ]);
+  });
+
+  it("tells FM and AM apart by the frequency", () => {
+    expect(presetBandLabel({ band: "1", freq: "107.20" })).toBe("FM");
+    expect(presetBandLabel({ band: "1", freq: "0.747" })).toBe("AM");
+    expect(presetBandLabel({ band: "1", freq: "" })).toBe("FM");
+    expect(presetBandLabel({ band: "2", freq: "0" })).toBe("DAB");
   });
 
   it("reports a change only when the effective list differs", () => {
@@ -53,18 +71,35 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).findByName("strkstad")?.slot).toBe(28);
     expect(store(AVR).findByName("STRKSTAD")?.freq).toBe("107.20");
     expect(store(AVR).findByName("NPO FunX")).toBeUndefined();
-    expect(store(AVR).findNameBySlot(1)).toBe("R10 80s");
-    expect(store(AVR).findNameBySlot(27)).toBeUndefined();
+    expect(store(AVR).labelBySlot(1)).toBe("R10 80s");
+    expect(store(AVR).labelBySlot(27)).toBeUndefined();
   });
 
-  it("a slot whose name repeats a lower slot still reports that name (STRKSTAD on DAB 22 and FM 40)", () => {
-    store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20")]);
+  it("maps the slot the AVR reports to its option (STRKSTAD on DAB 22 and FM 40, and a repeated DAB slot 30)", () => {
+    store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20"), preset(30, "STRKSTAD"), preset(5, "Veronica")]);
 
-    expect(store(AVR).names()).toEqual(["STRKSTAD"]);
-    expect(store(AVR).findNameBySlot(40)).toBe("STRKSTAD");
-    expect(store(AVR).findNameBySlot(22)).toBe("STRKSTAD");
+    expect(store(AVR).names()).toEqual(["STRKSTAD (DAB)", "STRKSTAD (FM)", "Veronica"]);
+    expect(store(AVR).labelBySlot(40)).toBe("STRKSTAD (FM)");
+    expect(store(AVR).labelBySlot(22)).toBe("STRKSTAD (DAB)");
+    expect(store(AVR).labelBySlot(30)).toBe("STRKSTAD (DAB)");
+    expect(store(AVR).labelBySlot(5)).toBe("Veronica");
+    expect(store(AVR).labelBySlot(6)).toBeUndefined();
     store(AVR).clear();
-    expect(store(AVR).findNameBySlot(40)).toBeUndefined();
+    expect(store(AVR).labelBySlot(40)).toBeUndefined();
+  });
+
+  it("maps an option back to its slot, and a station name shown on a band to its option", () => {
+    store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20"), preset(5, "Veronica")]);
+
+    expect(store(AVR).findByLabel("STRKSTAD (FM)")?.slot).toBe(40);
+    expect(store(AVR).findByLabel("strkstad (dab)")?.slot).toBe(22);
+    expect(store(AVR).findByLabel("Veronica")?.slot).toBe(5);
+    // A name without band is no option any more; findByName still resolves it (activities saved before).
+    expect(store(AVR).findByLabel("STRKSTAD")).toBeUndefined();
+    expect(store(AVR).labelForName("STRKSTAD  ", "1")).toBe("STRKSTAD (FM)");
+    expect(store(AVR).labelForName("STRKSTAD", "2")).toBe("STRKSTAD (DAB)");
+    expect(store(AVR).labelForName("Veronica", "1")).toBeUndefined();
+    expect(store(AVR).labelForName("Sky Xmas", "2")).toBeUndefined();
   });
 
   // On FM, "STRKSTAD" recalls FM slot 40, not DAB slot 22.

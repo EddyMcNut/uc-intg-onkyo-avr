@@ -10,7 +10,7 @@ import { addTuneInMenuOption, listTuneInMenuOptions, getTuneInMenuBrowseState, s
 import { createServiceThumbnails } from "./serviceThumbnails.js";
 import { parseIndexedMenuEntry, getXmlOffset } from "./menuEntryParser.js";
 import { findAvrConfig, type ConfigSource } from "./configManager.js";
-import type { ResolvedMenuOption } from "./menuBrowseState.js";
+import { canPlaceNlsWindow, type ResolvedMenuOption } from "./menuBrowseState.js";
 import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
 import { pathMediaIdsOf, resolvePathMediaId, segmentsOf, type PathSegment } from "./titlePathIds.js";
 
@@ -127,9 +127,9 @@ export class TuneInMediaBrowser {
     // replace the TuneIn full-menu entries.
     if (isNetworkServiceDisplayName(title)) return;
 
-    const cursorOffset = getTuneInMenuBrowseState(entityId, this.avrContexts)?.nlsCursorOffset ?? 0;
-    const windowStart = Math.max(0, cursorOffset - 9);
-    const absoluteMenuIndex = windowStart + parsed.menuIndex + 1;
+    // Rows of a window whose place in the list is unknown are left to the NLAL pages, which carry their offset.
+    if (!canPlaceNlsWindow(getTuneInMenuBrowseState(entityId, this.avrContexts))) return;
+    const absoluteMenuIndex = parsed.menuIndex + 1;
 
     const isStationLike = title.includes("|") || /\(.+\)/.test(title);
     const isBrowsable = looksLikeTuneInDirectory(title) || !isStationLike;

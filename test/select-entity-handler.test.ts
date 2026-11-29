@@ -285,6 +285,22 @@ it("handle uses the custom send path instead of eiscp.command when one is given"
   });
 });
 
+// An activity saved with the tuner preset "STRKSTAD" before names on two bands got one: the sender resolves it to
+// the option it recalled, and the select shows that option rather than a name that is no option.
+it("handle shows the option the sender resolved the selection to", async () => {
+  const { SelectEntityHandler } = (await import("../src/selectEntityHandler.js")) as any;
+  const mockEiscp = makeMockEiscp(true);
+  const driver = { updateEntityAttributes: vi.fn() };
+  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
+  const sendOptionToAvr = vi.fn().mockResolvedValue("STRKSTAD (DAB)");
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_tuner_presets", "preset", "Tuner Presets", () => ["STRKSTAD (DAB)", "STRKSTAD (FM)"], undefined, sendOptionToAvr);
+
+  await handler.handle({ id: "M_1.2.3.4_main_tuner_presets", attributes: {} }, uc.SelectCommands.SelectOption, { option: "STRKSTAD" });
+
+  expect(driver.updateEntityAttributes).toHaveBeenCalledWith("M_1.2.3.4_main_tuner_presets", { [uc.SelectAttributes.CurrentOption]: "STRKSTAD (DAB)" });
+});
+
 it("handle walks the station list with SelectNext and SelectFirst", async () => {
   const mod = await import("../src/selectEntityHandler.js");
   const { SelectEntityHandler } = mod as any;

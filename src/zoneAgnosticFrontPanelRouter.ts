@@ -1,3 +1,4 @@
+import { PRESET_BAND_FM } from "./avrInfoStore.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { detectServiceFromText } from "./serviceDetector.js";
 import type { AvrStateApi } from "./types.js";
@@ -56,10 +57,10 @@ export class ZoneAgnosticFrontPanelRouter {
         });
         // On a preset the display cycles through RDS text ("STRKSTAD", "  JOUW", "STREEK-", blank), so text that is
         // no preset name leaves the selection; only a frequency (manual tuning) clears it.
-        const preset = this.deps.avrContexts.get(physicalAvrId).tunerPresets.findByName(frontPanelText);
-        if (preset || looksLikeFrequency(frontPanelText)) {
+        const label = this.deps.avrContexts.get(physicalAvrId).tunerPresets.labelForName(frontPanelText, PRESET_BAND_FM);
+        if (label || looksLikeFrequency(frontPanelText)) {
           this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-            [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
+            [uc.SelectAttributes.CurrentOption]: label ?? ""
           });
         }
         await this.deps.renderZoneMedia(zoneEntityId, true);

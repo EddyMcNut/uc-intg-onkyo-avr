@@ -39,6 +39,17 @@ export type MenuBrowseState<TOption extends MenuBrowseOption> = {
   skippedMenuIndexes: Set<number>;
 };
 
+// The AVR shows a list ten rows at a time, and its NLS rows (U0…U9) are those ten. The NLT cursor is the row within
+// them, not the position in the list (recordings: never above 9 in lists of hundreds of items). So where the rows
+// belong is only known when the whole list fits, or when the cursor is on the first row (a list just opened: the
+// top). After Back into a long list the AVR shows the rows around the item left (Op artiest, Back from item ~90:
+// cursor 9, rows "Alice Deejay" … "Alphabeat"); placed at the top they replaced the list's first rows.
+export const NLS_WINDOW_ROWS = 10;
+
+export function canPlaceNlsWindow(state: Pick<MenuBrowseState<MenuBrowseOption>, "totalListItemCount" | "nlsCursorOffset"> | null | undefined): boolean {
+  return !state || state.totalListItemCount <= NLS_WINDOW_ROWS || state.nlsCursorOffset === 0;
+}
+
 export function createMenuBrowseState<TOption extends MenuBrowseOption>(): MenuBrowseState<TOption> {
   return {
     optionsByMenuIndex: new Map<number, TOption>(),

@@ -22,6 +22,13 @@ export class NetPathTracker {
     if (layer < 1) return;
     const depth = layer - 1;
     const previous = this.paths.get(service) ?? [];
+    // A list whose parents are not known (the first list seen after a (re)connect is a deep one, e.g. TuneIn Dublin
+    // at layer 05): the NLT gives only its own title, so the path stays unknown rather than being just that title.
+    if (depth - 1 > previous.length) {
+      this.paths.delete(service);
+      this.pending.delete(service);
+      return;
+    }
     const path = previous.slice(0, Math.max(0, depth - 1));
     const pending = this.pending.get(service);
     if (depth >= 1) {

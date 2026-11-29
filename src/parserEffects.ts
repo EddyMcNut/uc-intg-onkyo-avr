@@ -62,6 +62,14 @@ export function createParserEffects(stores: ParserEffectStores, avrContexts: Avr
       // Don't overwrite the cursor during harvest; the harvest loop manages it locally.
       const state = menuState(subSource, entityId);
       if (state) {
+        // A list at another layer: the rows held are the previous list's. Back from the playback screen passes the
+        // list played from on its way up (2 Brothers, then Op artiest); its rows stayed and became Op artiest's
+        // first page whenever Op artiest's own rows could not be placed (see canPlaceNlsWindow). Not while the list
+        // is frozen (the list played from, still shown by the browser); the playback screen has layer 00.
+        if (layerNumber > 0 && state.nlsLayerNumber > 0 && layerNumber !== state.nlsLayerNumber && !state.browseListFrozen) {
+          state.optionsByMenuIndex.clear();
+          state.skippedMenuIndexes.clear();
+        }
         if (!state.harvestMode) state.nlsCursorOffset = cursorOffset;
         state.totalListItemCount = totalCount;
         if (layerNumber > 0 && !state.browseListFrozen) state.nlsLayerNumber = layerNumber;
