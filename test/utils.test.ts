@@ -38,23 +38,47 @@ describe("utils", () => {
       vi.useRealTimers();
     });
 
-    it("returns false when all connect attempts fail", async () => {
+    it("gives up after the command deadline (about 8 s) when the AVR stays unreachable", async () => {
       const eiscp = {
         connected: false,
         connect: vi.fn().mockResolvedValue(undefined),
         waitForConnect: vi.fn().mockRejectedValue(new Error("not connected"))
       };
+      const start = Date.now();
+      let done = false;
+      const promise = mod.ensureEiscpConnected(eiscp, { host: "1.2.3.4" }, "testId", "test").finally(() => (done = true));
+
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(await promise).toBe(false);
+      expect(Date.now() - start).toBeLessThanOrEqual(9_000);
+      expect(eiscp.connect.mock.calls.length).toBeGreaterThan(1); // keeps trying actively, not only waiting
+    });
+
+    it("succeeds once the network is back within the deadline (Remote just woke up, Wi-Fi reconnecting)", async () => {
+      let networkUp = false;
+      setTimeout(() => (networkUp = true), 3_000);
+      const eiscp = {
+        connected: false,
+        connect: vi.fn().mockResolvedValue(undefined),
+        waitForConnect: vi.fn(async () => {
+          if (!networkUp) throw new Error("ENETUNREACH");
+        })
+      };
 
       const promise = mod.ensureEiscpConnected(eiscp, { host: "1.2.3.4" }, "testId", "test");
+      await vi.advanceTimersByTimeAsync(4_000);
 
-      // Advance through 5 retry delays (attempt 1-5 each have 1000ms delay)
-      for (let i = 0; i < 5; i++) {
-        await vi.advanceTimersToNextTimerAsync();
-      }
+      expect(await promise).toBe(true);
+    });
 
-      const result = await promise;
-      expect(result).toBe(false);
-      expect(eiscp.connect).toHaveBeenCalledTimes(1);
+    it("returns at once when already connected", async () => {
+      const eiscp = { connected: true, connect: vi.fn(), waitForConnect: vi.fn() };
+
+      expect(await mod.ensureEiscpConnected(eiscp, { host: "1.2.3.4" }, "testId", "test")).toBe(true);
+      expect(eiscp.connect).not.toHaveBeenCalled();
     });
   });
 });

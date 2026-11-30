@@ -1,5 +1,6 @@
 import { testMediaBrowser } from "./helpers/mediaBrowserServices.js";
 import { testAvrContexts } from "./helpers/contexts.js";
+import { completeDriverShell } from "./helpers/driverShell.js";
 import { describe, it, expect } from "vitest";
 import type { IntegrationAPI } from "@unfoldedcircle/integration-api";
 import fs from "fs";
@@ -53,6 +54,7 @@ it("registerAvailableEntities refreshes listening_mode options on reconfigure", 
     drv.configStore = configStore;
     drv.entityRegistrar = new (await import("../src/entityRegistrar.js")).default(drv.avrStateApi, testAvrContexts, testMediaBrowser(drv.avrStateApi), configStore);
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     // First registration should push the initial options
     await drv.registerAvailableEntities?.();

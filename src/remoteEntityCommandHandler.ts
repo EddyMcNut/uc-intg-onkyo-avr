@@ -3,9 +3,10 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { RemoteCommands, RemoteAttributes, RemoteStates } from "@unfoldedcircle/integration-api";
 import { IPhysicalConnectionLookup, IAvrInstanceLookup, AvrStateApi, ICommandReceiver } from "./types.js";
-import { buildPhysicalAvrId, resolveVolumeScale } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
+import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
 import { ensureEiscpConnected, delay, toHex } from "./utils.js";
-import { ZONE_VOLUME_PREFIX, ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
+import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
 import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { REPORTED_INPUT_COMMAND_PREFIX, UC_REMOTE_COMMANDS } from "./remoteEntity.js";
@@ -14,7 +15,7 @@ import type { AvrContextRegistry } from "./avrContext.js";
 import { REMOTE_SUFFIX } from "./sensorSuffixes.js";
 import log from "./loggers.js";
 import { EiscpDriver } from "./eiscp.js";
-import { AvrConfig } from "./configManager.js";
+import { AvrConfig } from "./configConstants.js";
 
 const logSource = "remoteEntityCommandHandler:";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
@@ -267,17 +268,11 @@ export class remoteEntityCommandHandler {
 
   private async setVolume(eiscp: EiscpDriver, cfg: AvrConfig, params: RemoteParams): Promise<uc.StatusCodes> {
     if (params?.volume === undefined) return uc.StatusCodes.Ok;
-    const volumeDisplay = String(cfg.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-    if (volumeDisplay !== "absolute") {
+    if (isRelativeVolumeDisplay(cfg)) {
       log.debug("%s volume set to relative so slider is ignored.", logSource);
       return uc.StatusCodes.Ok;
     }
-    const sliderValue = Math.max(0, Math.min(100, Number(params.volume)));
-    const volumeScale = resolveVolumeScale(cfg.volumeScale);
-    const adjustVolumeDispl = cfg.adjustVolumeDispl ?? true;
-    const avrDisplayValue = Math.round((sliderValue * volumeScale) / 100);
-    const eiscpValue = adjustVolumeDispl ? avrDisplayValue * 2 : avrDisplayValue;
-    await eiscp.rawIfAvailable(`${ZONE_VOLUME_PREFIX[cfg.zone]}${toHex(eiscpValue, 2)}`);
+    await eiscp.rawLatest(absoluteVolumeCommand(cfg.zone, Number(params.volume), cfg));
     return uc.StatusCodes.Ok;
   }
 
@@ -376,8 +371,6 @@ export class remoteEntityCommandHandler {
   }
 
   private updateState(entity: uc.Entity, state: uc.RemoteStates): void {
-    if (typeof this.driver.updateEntityAttributes === "function") {
-      this.driver.updateEntityAttributes(entity.id, { [RemoteAttributes.State]: state });
-    }
+    this.driver.updateEntityAttributes(entity.id, { [RemoteAttributes.State]: state });
   }
 }

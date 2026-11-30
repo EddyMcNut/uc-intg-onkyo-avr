@@ -39,13 +39,7 @@ it("constructor stores injected dependencies", async () => {
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   expect(cm.getPhysicalConnection("nonexistent")).toBeUndefined();
 });
@@ -57,13 +51,7 @@ it("updateConnectionConfig updates eiscp config when connection exists", async (
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   const eiscp = mkEiscp();
   const commandReceiver = { updateConfig: vi.fn() };
@@ -87,13 +75,7 @@ it("updateConnectionConfig updates commandReceiver when runtimeConfig provided",
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   const eiscp = mkEiscp();
   const commandReceiver = { updateConfig: vi.fn() };
@@ -111,13 +93,7 @@ it("updateConnectionConfig is no-op for unknown AVR", async () => {
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   cm.updateConnectionConfig("nonexistent", {} as any);
 });
@@ -129,13 +105,7 @@ it("disconnectAll disconnects all connected AVRs", async () => {
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   const eiscp1 = mkEiscp(true);
   const eiscp2 = mkEiscp(false);
@@ -159,20 +129,16 @@ it("clearAllConnections disconnects and clears map", async () => {
   const { ReconnectionManager } = reconMod as any;
 
   const reconMgr = new ReconnectionManager();
-  const cm = new CM(
-    reconMgr,
-    async () => {},
-    testAvrContexts,
-    testConfigStore,
-    () => "v"
-  );
+  const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
   const eiscp = mkEiscp(true);
-  cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any });
+  const commandReceiver = { cleanup: vi.fn() };
+  cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: commandReceiver as any });
 
   cm.clearAllConnections();
 
   expect(eiscp.disconnect).toHaveBeenCalled();
+  expect(commandReceiver.cleanup).toHaveBeenCalled(); // its re-query timer cannot fire for a removed AVR
   expect(cm.getPhysicalConnection("avr1")).toBeUndefined();
 });
 
@@ -184,13 +150,7 @@ describe("attemptReconnection", () => {
     const { ReconnectionManager } = reconMod as any;
 
     const reconMgr = new ReconnectionManager();
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => "v"
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
     const result = await cm.attemptReconnection("nonexistent");
     expect(result).toEqual({ success: false });
@@ -203,13 +163,7 @@ describe("attemptReconnection", () => {
     const { ReconnectionManager } = reconMod as any;
 
     const reconMgr = new ReconnectionManager();
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => "v"
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
     const eiscp = { connected: false } as any;
     cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any, avrConfig: undefined });
@@ -231,13 +185,7 @@ describe("attemptReconnection", () => {
     }
 
     const stub = new StubReconSuccess();
-    const cm = new CM(
-      stub as any,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => "v"
-    );
+    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
     const eiscp = { connected: false } as any;
@@ -261,13 +209,7 @@ describe("attemptReconnection", () => {
     }
 
     const stub = new StubReconError();
-    const cm = new CM(
-      stub as any,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => "v"
-    );
+    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
     const eiscp = { connected: false } as any;
@@ -290,13 +232,7 @@ describe("createAndConnect", () => {
     // Make connect return a result without model to trigger the throw
     eiscp.connect.mockResolvedValue({ model: null, host: "1.2.3.4", port: 60128 });
 
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => eiscp
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => eiscp });
 
     const physicalAVR = "M 1.2.3.4";
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128, netMenuDelay: 2500, tuneinPresetPosition: 1, queueThreshold: 100 };
@@ -319,13 +255,7 @@ describe("createAndConnect", () => {
     const eiscp = mkEiscp();
     eiscp.connect.mockResolvedValue(null);
 
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => eiscp
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => eiscp });
 
     const physicalAVR = "M 1.2.3.4";
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128, netMenuDelay: 2500, tuneinPresetPosition: 1, queueThreshold: 100 };
@@ -347,13 +277,7 @@ describe("createAndConnect", () => {
     const eiscp = mkEiscp();
     eiscp.connect.mockResolvedValue({ model: "M", host: "1.2.3.4", port: 60128 });
 
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => eiscp
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => eiscp });
 
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
     const createCommandReceiver = vi.fn(() => ({ setupEiscpListener: vi.fn(), updateConfig: vi.fn() }));
@@ -373,13 +297,7 @@ describe("createAndConnect", () => {
     const reconMgr = new ReconnectionManager();
     const eiscp = mkEiscp();
 
-    const cm = new CM(
-      reconMgr,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => eiscp
-    );
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => eiscp });
 
     // No queueThreshold in avrCfg
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
@@ -405,13 +323,7 @@ describe("attemptReconnection with failed result", () => {
     }
 
     const stub = new StubReconFail();
-    const cm = new CM(
-      stub as any,
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => "v"
-    );
+    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
 
     const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
     const eiscp = { connected: false } as any;
@@ -445,7 +357,7 @@ describe("constructor without factory", () => {
 
     const reconMgr = new ReconnectionManager();
     const factory = () => "fake-eiscp" as any;
-    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, factory);
+    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: factory });
 
     expect(cm.createEiscpDriver).toBe(factory);
     const result = cm.createEiscpDriver({} as any);

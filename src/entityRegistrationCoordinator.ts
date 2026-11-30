@@ -1,6 +1,6 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes } from "@unfoldedcircle/integration-api";
-import { AvrConfig, buildEntityId, resolveVolumeScale } from "./configManager.js";
+import { AvrConfig, buildEntityId, resolveVolumeScale } from "./configConstants.js";
 import EntityRegistrar from "./entityRegistrar.js";
 import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";

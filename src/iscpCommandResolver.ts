@@ -3,7 +3,7 @@
 // listening modes, but changes nothing. EiscpDriver only queues and sends the result.
 import { type ConfigSource } from "./configManager.js";
 import { eiscpMappings } from "./eiscp-mappings.js";
-import { buildEntityId, buildPhysicalAvrId } from "./configManager.js";
+import { buildEntityId, buildPhysicalAvrId } from "./configConstants.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { findLearnedListeningModeCode } from "./learnedListeningModeStore.js";
 import { findConfiguredInputId } from "./inputSourcePreferences.js";

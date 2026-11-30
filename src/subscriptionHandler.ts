@@ -1,7 +1,7 @@
 import { AvrInstance } from "./types.js";
 import ConnectionManager from "./connectionManager.js";
 import type { AvrStateQueryService } from "./avrStateQuery.js";
-import { buildPhysicalAvrId } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
 import { baseEntityIdOf } from "./sensorSuffixes.js";
 import { CONNECTION_TIMEOUT } from "./constants.js";
 import log from "./loggers.js";

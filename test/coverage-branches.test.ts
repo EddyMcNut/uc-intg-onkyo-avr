@@ -1,3 +1,4 @@
+import { extractNetworkServiceCode, isTuneInPresetCommand } from "../src/eiscpCommandWorkflow.js";
 import { testMediaBrowser, testMediaBrowserServices } from "./helpers/mediaBrowserServices.js";
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, expect, it, vi } from "vitest";
@@ -200,11 +201,11 @@ describe("eISCP command routing branches", () => {
   it("covers NSS, NSV, TIP validation and unmapped LMD values", async () => {
     const driver = new EiscpDriver({ model: "M", host: "1.2.3.4", netMenuDelay: 0, tuneinPresetPosition: 2 }, testAvrContexts, testConfigStore) as any;
     const raw = vi.spyOn(driver, "raw").mockResolvedValue(undefined);
-    expect(driver.extractNSSCode("NSS01")).toBe("NSS01");
-    expect(driver.extractNSSCode("SLINSSxx")).toBeUndefined();
-    expect(driver.extractNSSCode("NOPE")).toBeUndefined();
-    expect(driver.isTIPCommand("TIP01")).toBe(true);
-    expect(driver.isTIPCommand("TIPGG")).toBe(false);
+    expect(extractNetworkServiceCode("NSS01")).toBe("NSS01");
+    expect(extractNetworkServiceCode("SLINSSxx")).toBeUndefined();
+    expect(extractNetworkServiceCode("NOPE")).toBeUndefined();
+    expect(isTuneInPresetCommand("TIP01")).toBe(true);
+    expect(isTuneInPresetCommand("TIPGG")).toBe(false);
     await driver.sendIscp("NSV0A0", "zone2");
     expect(raw).toHaveBeenCalledWith("NSV0A0");
     raw.mockClear();

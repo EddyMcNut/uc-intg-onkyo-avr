@@ -50,6 +50,8 @@ const h = vi.hoisted(() => {
       updateEntityAttributes: vi.fn()
     },
     mockAvrStateApi: {
+      clearState: vi.fn(),
+      clearAllState: vi.fn(),
       getAudioFormat: vi.fn(() => "unknown"),
       getSource: vi.fn(() => "unknown"),
       isEntityOn: vi.fn(() => true)
@@ -71,7 +73,8 @@ const h = vi.hoisted(() => {
       disconnectAll: vi.fn(),
       clearAllConnections: vi.fn(),
       cancelAllScheduledReconnections: vi.fn(),
-      reconcilePhysicalConnections: vi.fn()
+      reconcilePhysicalConnections: vi.fn(),
+      whileReconnectHeld: vi.fn(async (_physicalAVR: string, fn: () => Promise<unknown>) => fn())
     },
     mockConnectCoordinator: {
       connect: vi.fn(),
@@ -145,15 +148,20 @@ vi.mock("node:fs", () => ({
   readFileSync: vi.fn(() => JSON.stringify({ version: "2.0.0" }))
 }));
 
-vi.mock("../src/configManager.js", () => {
+vi.mock("../src/configManager.js", () => ({
+  ConfigStore: vi.fn(function () {
+    return h.mockConfigStore;
+  }),
+  configPathFor: vi.fn(() => "/tmp/config.json"),
+  EMPTY_CONFIG_SOURCE: { get: () => ({}) }
+}));
+
+vi.mock("../src/configConstants.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/configConstants.js")>();
   const mockBuildId = vi.fn((m: string, ip: string, z: string) => `${m}_${ip}_${z}`);
   const mockBuildPhys = vi.fn((m: string, ip: string) => `${m}_${ip}`);
   return {
-    ConfigStore: vi.fn(function () {
-      return h.mockConfigStore;
-    }),
-    configPathFor: vi.fn(() => "/tmp/config.json"),
-    EMPTY_CONFIG_SOURCE: { get: () => ({}) },
+    ...actual,
     buildEntityId: mockBuildId,
     buildPhysicalAvrId: mockBuildPhys,
     physicalAvrIdFromEntityId: vi.fn((id: string) => id.split("_").slice(0, 2).join("_")),
@@ -640,7 +648,7 @@ describe("OnkyoDriver", () => {
       driver.handleAvrInfo("TX-RZ50_1.2.3.4_main");
 
       expect(mockConfigStore.patchAvr).toHaveBeenCalledWith("1.2.3.4", "main", { volumeScale: 80 });
-      expect(mockLog.debug).toHaveBeenCalledWith(expect.stringContaining("Volume scale 'auto' resolved"), "driver:", "TX-RZ50_1.2.3.4_main", 80, "AVR reports a maximum display volume of 80");
+      expect(mockLog.debug).toHaveBeenCalledWith(expect.stringContaining("Volume scale 'auto' resolved"), "avrInfoApplier:", "TX-RZ50_1.2.3.4_main", 80, "AVR reports a maximum display volume of 80");
       // The media player is rebuilt with the resolved scale, the other entities are not touched.
       expect(mockEntityRegistrar.createMediaPlayerEntity).toHaveBeenCalledTimes(1);
       expect(mockEntityRegistrar.createMediaPlayerEntity.mock.calls[0][1]).toBe(80);
@@ -711,7 +719,7 @@ describe("OnkyoDriver", () => {
 
       driver.handleAvrInfo("TX-RZ50_1.2.3.4_main");
 
-      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("Could not store the resolved volume scale"), "driver:", "TX-RZ50_1.2.3.4_main", 100);
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("Could not store the resolved volume scale"), "avrInfoApplier:", "TX-RZ50_1.2.3.4_main", 100);
       expect(mockEntityRegistrar.createMediaPlayerEntity).not.toHaveBeenCalled();
     });
 
@@ -758,7 +766,7 @@ describe("OnkyoDriver", () => {
       expect(mockConfigStore.patchAvr).not.toHaveBeenCalled();
       expect(mockEntityRegistrar.createInputSelectorSelectEntity).toHaveBeenCalledTimes(1);
       expect(mockEntityRegistrar.createMediaPlayerEntity).toHaveBeenCalledTimes(1);
-      expect(mockLog.debug).toHaveBeenCalledWith(expect.stringContaining("Input source list 'auto' resolved"), "driver:", "TX-RZ50_1.2.3.4_main", "AVR reports 2 input(s)");
+      expect(mockLog.debug).toHaveBeenCalledWith(expect.stringContaining("Input source list 'auto' resolved"), "avrInfoApplier:", "TX-RZ50_1.2.3.4_main", "AVR reports 2 input(s)");
     });
 
     it("re-registers the input selector of every zone of the AVR", async () => {
@@ -806,7 +814,12 @@ describe("OnkyoDriver", () => {
 
       expect(mockConfigStore.patchAvr).toHaveBeenCalledWith("1.2.3.4", "main", { useAvrReportedInputs: false });
       expect(mockClearAvrInputs).toHaveBeenCalledTimes(1);
-      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] AVR-reported input names disabled: %s", "driver:", "TX-RZ50_1.2.3.4_main", "AVR reports no input sources, so integration mappings are used");
+      expect(mockLog.debug).toHaveBeenCalledWith(
+        "%s [%s] AVR-reported input names disabled: %s",
+        "avrInfoApplier:",
+        "TX-RZ50_1.2.3.4_main",
+        "AVR reports no input sources, so integration mappings are used"
+      );
       expect(mockEntityRegistrar.createInputSelectorSelectEntity).toHaveBeenCalledTimes(1);
     });
 
@@ -824,6 +837,9 @@ describe("OnkyoDriver", () => {
   });
 
   describe("handleAvrInfo with tuner presets", () => {
+    // The function the Tuner Presets select entity calls to recall a preset (the one Driver passes to its handler).
+    const recallFor = async (driver: unknown) => (await import("../src/tunerPresetRecall.js")).createTunerPresetRecall((driver as any).avrContexts, (driver as any).avrStateApi);
+
     const presetsConfig = {
       avrs: [
         { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", volumeScale: 100, createSensors: false },
@@ -871,8 +887,8 @@ describe("OnkyoDriver", () => {
           options: ["R10 80s", "NPO FunX", "STRKSTAD"]
         });
       }
-      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Tuner presets collected from the AVR: %d station(s): %s", "driver:", "TX-RZ50_1.2.3.4_main", 3, "NPO FunX, R10 80s, STRKSTAD");
-      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Updating Tuner Presets select with %d station(s)", "driver:", "TX-RZ50_1.2.3.4_main", 3);
+      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Tuner presets collected from the AVR: %d station(s): %s", "avrInfoApplier:", "TX-RZ50_1.2.3.4_main", 3, "NPO FunX, R10 80s, STRKSTAD");
+      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Updating Tuner Presets select with %d station(s)", "entityPublisher:", "TX-RZ50_1.2.3.4_main", 3);
     });
 
     it("refreshes the select when NRI repeats, even when stations did not change", async () => {
@@ -931,10 +947,12 @@ describe("OnkyoDriver", () => {
         { slot: 28, name: "STRKSTAD", band: "1", freq: "107.20" }
       ]);
 
-      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "NPO FunX");
+      await (
+        await recallFor(driver)
+      )({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "NPO FunX");
 
       expect(raw).toHaveBeenCalledWith("PRS0C");
-      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", "driver:", "TX-RZ50_1.2.3.4", "NPO FunX", 12, "2", "0C");
+      expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", "tunerPresetRecall:", "TX-RZ50_1.2.3.4", "NPO FunX", 12, "2", "0C");
     });
 
     it("sends the slot of a band option, whatever the current band", async () => {
@@ -946,9 +964,13 @@ describe("OnkyoDriver", () => {
       ]);
       vi.spyOn((driver as any).avrStateApi, "getSource").mockReturnValue("dab");
 
-      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (FM)");
+      await (
+        await recallFor(driver)
+      )({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (FM)");
       expect(raw).toHaveBeenLastCalledWith("PRS28");
-      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (DAB)");
+      await (
+        await recallFor(driver)
+      )({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD (DAB)");
       expect(raw).toHaveBeenLastCalledWith("PRS16");
     });
 
@@ -963,12 +985,14 @@ describe("OnkyoDriver", () => {
       const getSource = vi.spyOn((driver as any).avrStateApi, "getSource");
 
       getSource.mockReturnValue("fm");
-      await (driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD");
+      await (
+        await recallFor(driver)
+      )({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD");
       expect(raw).toHaveBeenLastCalledWith("PRS28");
 
       getSource.mockReturnValue("dab");
       // The select then shows the option of that slot, not the old name.
-      await expect((driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD")).resolves.toBe("STRKSTAD (DAB)");
+      await expect((await recallFor(driver))({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "STRKSTAD")).resolves.toBe("STRKSTAD (DAB)");
       expect(raw).toHaveBeenLastCalledWith("PRS16");
       expect(getSource).toHaveBeenCalledWith("TX-RZ50_1.2.3.4_main");
     });
@@ -977,9 +1001,9 @@ describe("OnkyoDriver", () => {
       const driver = await createDriverWithPresets();
       const raw = vi.fn().mockResolvedValue(undefined);
 
-      await expect((driver as any).sendTunerPreset({ raw }, "TX-RZ50_1.2.3.4_main", "main", "Made up station")).rejects.toThrow();
+      await expect((await recallFor(driver))({ raw } as any, "TX-RZ50_1.2.3.4_main", "main", "Made up station")).rejects.toThrow();
       expect(raw).not.toHaveBeenCalled();
-      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("is not one of the stations the AVR reported"), "driver:", "Made up station");
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("is not one of the stations the AVR reported"), "tunerPresetRecall:", "Made up station");
     });
   });
 
@@ -1042,6 +1066,32 @@ describe("OnkyoDriver", () => {
       expect(mockConnectCoordinator.reconcile).toHaveBeenCalled();
       for (const id of staleIds) expect(h.availableEntityIds.has(id)).toBe(false);
     });
+
+    it("forgets the state of a removed zone, keeps the AVR's context while another zone of it stays", async () => {
+      mockConfigStore.load.mockReturnValue({ avrs: [{ model: "TX-RZ50", ip: "1.2.3.4", zone: "main" }], logLevel: "info" });
+      const driver = await createDriver();
+      const context = driver.avrContexts.get("TX-RZ50_1.2.3.4");
+      mockConnectCoordinator.reconcile.mockReset().mockReturnValue(["TX-RZ50_1.2.3.4_zone2"]);
+      await driver.handleDriverSetup({ command: "start" } as any);
+
+      await mockSetupHost.current.onConfigSaved();
+
+      expect(mockAvrStateApi.clearState).toHaveBeenCalledWith("TX-RZ50_1.2.3.4_zone2");
+      expect(driver.avrContexts.get("TX-RZ50_1.2.3.4")).toBe(context);
+    });
+
+    it("forgets the runtime context (presets, inputs, menus) of an AVR that is no longer configured", async () => {
+      mockConfigStore.load.mockReturnValue({ avrs: [{ model: "TX-NR7100", ip: "1.2.3.5", zone: "main" }], logLevel: "info" });
+      const driver = await createDriver();
+      const context = driver.avrContexts.get("TX-RZ50_1.2.3.4");
+      mockConnectCoordinator.reconcile.mockReset().mockReturnValue(["TX-RZ50_1.2.3.4_main"]);
+      await driver.handleDriverSetup({ command: "start" } as any);
+
+      await mockSetupHost.current.onConfigSaved();
+
+      // Adding the AVR again starts from a new, empty context instead of the old presets and browse state.
+      expect(driver.avrContexts.get("TX-RZ50_1.2.3.4")).not.toBe(context);
+    });
   });
 
   describe("init", () => {
@@ -1069,11 +1119,11 @@ describe("OnkyoDriver", () => {
   });
 
   describe("select entity option providers", () => {
-    const handlerFor = (suffix: string) => ctorArgs.selectHandler.find((args) => args[3] === suffix)!;
+    const handlerFor = (suffix: string) => ctorArgs.selectHandler.find((args) => args[3].entitySuffix === suffix)![3];
 
     it("offers listening modes for the current audio format, or all of them when it is unknown", async () => {
       await createDriver();
-      const options = handlerFor("_listening_mode")[6];
+      const options = handlerFor("_listening_mode").getOptions;
 
       mockAvrStateApi.getAudioFormat.mockReturnValueOnce("unknown");
       expect(options("TX-RZ50_1.2.3.4_main")).toEqual(["option1"]);
@@ -1087,15 +1137,15 @@ describe("OnkyoDriver", () => {
     it("offers the input sources and tuner presets of the zone, and recalls presets by slot", async () => {
       const driver = await createDriver();
 
-      expect(handlerFor("_input_selector")[6]("TX-RZ50_1.2.3.4_main")).toEqual(["input1"]);
+      expect(handlerFor("_input_selector").getOptions("TX-RZ50_1.2.3.4_main")).toEqual(["input1"]);
       expect(mockEntityRegistrar.getInputSelectorOptions).toHaveBeenCalledWith("TX-RZ50_1.2.3.4_main");
 
       const tunerPresets = handlerFor("_tuner_presets");
-      expect(tunerPresets[6]("TX-RZ50_1.2.3.4_main")).toEqual(["R10 80s", "NPO FunX", "STRKSTAD"]);
+      expect(tunerPresets.getOptions("TX-RZ50_1.2.3.4_main")).toEqual(["R10 80s", "NPO FunX", "STRKSTAD"]);
       // The option is sent as a preset slot by the driver, not as a mapped command value.
       (driver as any).avrContexts.get("TX-RZ50_1.2.3.4").tunerPresets.set([{ slot: 3, name: "R10 80s", band: "2", freq: "0" }]);
       const raw = vi.fn().mockResolvedValue(undefined);
-      await tunerPresets[8]({ raw }, "TX-RZ50_1.2.3.4_main", "main", "R10 80s");
+      await tunerPresets.sendOptionToAvr({ raw }, "TX-RZ50_1.2.3.4_main", "main", "R10 80s");
       expect(raw).toHaveBeenCalledWith("PRS03");
     });
 
@@ -1103,7 +1153,7 @@ describe("OnkyoDriver", () => {
       await createDriver();
       const { DIRAC_OPTION_LABELS } = await import("../src/diracSelect.js");
 
-      expect(handlerFor("_dirac")[6]()).toEqual([...DIRAC_OPTION_LABELS]);
+      expect(handlerFor("_dirac").getOptions()).toEqual([...DIRAC_OPTION_LABELS]);
     });
   });
 
@@ -1118,7 +1168,7 @@ describe("OnkyoDriver", () => {
         logLevel: "info"
       });
       await createDriver();
-      const onAvailability = ctorArgs.connectionManager[0][6];
+      const onAvailability = ctorArgs.connectionManager[0][4].onAvailabilityChange;
 
       onAvailability("TX-RZ50_1.2.3.4", false);
 
@@ -1161,13 +1211,15 @@ describe("OnkyoDriver", () => {
       expect(mockDriver.setDeviceState).toHaveBeenCalledWith("disconnected");
     });
 
-    it("probes input sources through the setup probe", async () => {
+    it("probes input sources through the setup probe, with the AVR's reconnect held meanwhile", async () => {
       const driver = await createDriver();
       await driver.handleDriverSetup({ command: "start" } as any);
       const query = vi.spyOn((driver as any).setupInputSourceProbe, "query").mockResolvedValue([{ id: "10", name: "BD/DVD" }]);
 
       await expect(mockSetupHost.current.queryInputSources({ model: "TX-RZ50", ip: "1.2.3.4", port: 60128 })).resolves.toEqual([{ id: "10", name: "BD/DVD" }]);
       expect(query).toHaveBeenCalledWith("TX-RZ50", "1.2.3.4", 60128);
+      // The probe drops the integration's own connection (one connection per source address on the AVR).
+      expect(mockConnectionManager.whileReconnectHeld).toHaveBeenCalledWith("TX-RZ50_1.2.3.4", expect.any(Function));
     });
 
     it("creates the setup handler once and passes it every message", async () => {
@@ -1188,7 +1240,7 @@ describe("OnkyoDriver", () => {
       vi.useRealTimers();
     });
 
-    it("asks again after 10 and 30 seconds, and a new save restarts that schedule", async () => {
+    it("asks again after 10 and 20 seconds while the AVR does not answer, and a new save restarts that schedule", async () => {
       vi.useFakeTimers();
       mockConfigStore.load.mockReturnValue(config);
       const driver = await createDriver();
@@ -1205,10 +1257,24 @@ describe("OnkyoDriver", () => {
 
       await vi.advanceTimersByTimeAsync(10_000);
       expect(command).toHaveBeenCalledTimes(3);
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(command).toHaveBeenCalledTimes(4);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(command).toHaveBeenCalledTimes(4);
+    });
+
+    it("does not ask again once the AVR answered with nothing new", async () => {
+      vi.useFakeTimers();
+      mockConfigStore.load.mockReturnValue(config);
+      const driver = await createDriver();
+      const command = vi.fn().mockResolvedValue(undefined);
+      mockConnectionManager.getPhysicalConnection.mockReturnValue({ eiscp: { command, connected: true } });
+
+      await driver.handleConnect();
+      driver.handleAvrInfo("TX-RZ50_1.2.3.4_main");
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(command).toHaveBeenCalledTimes(1);
     });
 
     it("warns when the AVR info query fails", async () => {
@@ -1217,7 +1283,7 @@ describe("OnkyoDriver", () => {
       const error = new Error("socket closed");
       mockConnectionManager.getPhysicalConnection.mockReturnValue({ eiscp: { command: vi.fn().mockRejectedValue(error), connected: true } });
 
-      await driver.triggerAvrInfoQuery();
+      await driver.queryAvrInfo("TX-RZ50_1.2.3.4");
 
       expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("Failed to collect the AVR info"), "driver:", "TX-RZ50_1.2.3.4", error);
     });
@@ -1294,7 +1360,7 @@ describe("OnkyoDriver", () => {
 
       driver.handleAvrInfo("TX-RZ50_1.2.3.4_main");
 
-      expect(mockLog.error).toHaveBeenCalledWith("%s [%s] Could not disable AVR-reported input names in the config", "driver:", "TX-RZ50_1.2.3.4_main");
+      expect(mockLog.error).toHaveBeenCalledWith("%s [%s] Could not disable AVR-reported input names in the config", "avrInfoApplier:", "TX-RZ50_1.2.3.4_main");
       // Nothing changed, so the entities are left as they are.
       expect(mockEntityRegistrar.createMediaPlayerEntity).not.toHaveBeenCalled();
     });

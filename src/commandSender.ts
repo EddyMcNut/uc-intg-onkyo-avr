@@ -1,13 +1,14 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { EiscpDriver } from "./eiscp.js";
-import { buildEntityId, DEFAULT_QUEUE_THRESHOLD, IntegrationConfig, physicalAvrIdFromEntityId, resolveVolumeScale } from "./configManager.js";
+import { buildEntityId, DEFAULT_QUEUE_THRESHOLD, IntegrationConfig, physicalAvrIdFromEntityId } from "./configConstants.js";
+import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { ICommandReceiver, AvrStateApi } from "./types.js";
-import { ZONE_VOLUME_PREFIX, ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
+import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
 import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
 import log from "./loggers.js";
-import { toHex, ensureEiscpConnected } from "./utils.js";
+import { ensureEiscpConnected } from "./utils.js";
 import type { MediaBrowser } from "./mediaBrowser.js";
 import { PlayMediaCommandHandler } from "./playMediaCommandHandler.js";
 import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
@@ -53,7 +54,19 @@ export class CommandSender {
     this.config = config;
   }
 
+  // Never rejects: the Integration API awaits this inside its WebSocket message listener without a catch, so a
+  // rejection there (e.g. "Send command while not connected" when the AVR drops the connection while a command waits
+  // in the send queue) would end the whole integration process.
   async sharedCmdHandler(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
+    try {
+      return await this.dispatchCommand(entity, cmdId, params);
+    } catch (err) {
+      log.error("%s [%s] media-player command '%s' failed: %s", logSource, entity.id, cmdId, err);
+      return uc.StatusCodes.ServerError;
+    }
+  }
+
+  private async dispatchCommand(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
     const entityParts = entity.id.split(" ");
     if (entityParts.length < 3) {
       log.error("%s [%s] Cannot route command: entity id does not contain model, host, and zone", logSource, entity.id);
@@ -99,7 +112,7 @@ export class CommandSender {
       zone: string,
       setZonePrefix: (cmd: string) => string,
       params: { [key: string]: string | number | boolean } | undefined,
-      targetAvr: import("./configManager.js").AvrConfig,
+      targetAvr: import("./configConstants.js").AvrConfig,
       queueThreshold: number
     ) => Promise<uc.StatusCodes>
   >([
@@ -149,17 +162,11 @@ export class CommandSender {
       uc.MediaPlayerCommands.Volume,
       async (_e, zone, _sz, params) => {
         if (params?.volume === undefined) return uc.StatusCodes.Ok;
-        const volumeDisplay = String(this.config.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-        if (volumeDisplay !== "absolute") {
+        if (isRelativeVolumeDisplay(this.config)) {
           log.debug("%s volume set to relative so slider is ignored.", logSource);
           return uc.StatusCodes.Ok;
         }
-        const sliderValue = Math.max(0, Math.min(100, Number(params.volume)));
-        const volumeScale = resolveVolumeScale(this.config.volumeScale);
-        const adjustVolumeDispl = this.config.adjustVolumeDispl ?? true;
-        const avrDisplayValue = Math.round((sliderValue * volumeScale) / 100);
-        const eiscpValue = adjustVolumeDispl ? avrDisplayValue * 2 : avrDisplayValue;
-        await this.eiscp.rawIfAvailable(`${ZONE_VOLUME_PREFIX[zone]}${toHex(eiscpValue, 2)}`);
+        await this.eiscp.rawLatest(absoluteVolumeCommand(zone, Number(params.volume), this.config));
         return uc.StatusCodes.Ok;
       }
     ],
@@ -238,7 +245,7 @@ export class CommandSender {
         // the parser may suppress the matching FLD event as redundant. Update
         // the sensor from the selected source immediately instead of leaving
         // the previous DAB/TuneIn display in place.
-        if (isNetworkService && typeof this.driver.updateEntityAttributes === "function") {
+        if (isNetworkService) {
           this.driver.updateEntityAttributes(`${_e.id}_front_panel_display_sensor`, {
             [uc.SensorAttributes.State]: uc.SensorStates.On,
             [uc.SensorAttributes.Value]: discoveredSourceName ?? stripInputSourceMarker(params.source)

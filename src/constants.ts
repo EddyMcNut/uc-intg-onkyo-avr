@@ -13,11 +13,22 @@ export const AV_INFO_REQUERY_PLAYBACK_DELAY = 1000;
 // Re-queries in a row while the format stays transient. NET sources (Spotify, TuneIn, ...) report 'N/A' for as long
 // as they do not play, so without a limit every 'N/A' reply would schedule the next query, forever.
 export const AV_INFO_REQUERY_MAX = 3;
+// How long the AVR may stay silent after a command before the connection is doubted (ms). The AVR answers almost every
+// command (PWR01 → PWR01, MVL… → the new volume) within ~50 ms. After a command without any answer, one power query
+// follows (every eISCP model answers it, also in network standby); without an answer to that either, the connection is
+// treated as lost. An AVR that lost mains power or network otherwise leaves a connection that looks open for as long
+// as the operating system keeps retrying: commands vanish and the entities stay available. Checked only after a
+// command: nothing is sent while the integration is idle.
+export const REPLY_TIMEOUT = 5000;
+// How long a command may wait for the connection to the AVR (ms), and the pause between connect attempts in that time.
+export const COMMAND_CONNECT_DEADLINE = 8000;
+export const COMMAND_CONNECT_RETRY_PAUSE = 500;
 // Default timeout for waitForConnect (ms)
 export const WAIT_FOR_CONNECT_TIMEOUT = 5000;
 
-// Network service lists, derived from the single service table in networkServices.ts.
-// Kept for existing consumers; new code should use `hasServiceCapability` / `findNetworkService` directly.
+// Network service ids with a capability, derived from the single service table in networkServices.ts. Their callers
+// match them as substrings of a sub-source or service name ("tunein" in "tunein radio"); for an exact service id use
+// `hasServiceCapability`.
 
 // Service ids that support album art
 export const ALBUM_ART = listServiceIdsWith("albumArt");

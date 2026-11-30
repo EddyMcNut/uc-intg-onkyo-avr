@@ -29,7 +29,12 @@ it("constructor derives logSource from entitySuffix", async () => {
   const mod = await import("../src/selectEntityHandler.js");
   const { SelectEntityHandler } = mod as any;
 
-  const handler = new SelectEntityHandler({}, {}, { get: () => undefined }, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo"]);
+  const handler = new SelectEntityHandler(
+    {},
+    {},
+    { get: () => undefined },
+    { entitySuffix: "_listening_mode", eiscpCommand: "listening-mode", logLabel: "Listening Mode", getOptions: () => ["stereo"] }
+  );
 
   expect(handler.logSource).toBe("listeningModeHandler:");
 });
@@ -42,7 +47,7 @@ it("handle returns NotFound when no AVR instance found", async () => {
   const connMgr = { getPhysicalConnection: vi.fn() };
   const avrMgr = { get: vi.fn().mockReturnValue(undefined) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, { entitySuffix: "_listening_mode", eiscpCommand: "listening-mode", logLabel: "Listening Mode", getOptions: () => ["stereo"] });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: {} };
   const result = await handler.handle(entity, uc.SelectCommands.SelectOption, { option: "stereo" });
@@ -54,7 +59,7 @@ it("handle returns NotFound when no AVR instance found", async () => {
 it("handle returns ServiceUnavailable when no physical connection found", async () => {
   const mod = await import("../src/selectEntityHandler.js");
   const { SelectEntityHandler } = mod as any;
-  const cfgMod = await import("../src/configManager.js");
+  const cfgMod = await import("../src/configConstants.js");
   const { buildPhysicalAvrId } = cfgMod as any;
 
   const driver = { updateEntityAttributes: vi.fn() };
@@ -68,7 +73,7 @@ it("handle returns ServiceUnavailable when no physical connection found", async 
     get: vi.fn().mockReturnValue({ config: { model, ip, port: 60128, zone: "main" } })
   };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, { entitySuffix: "_listening_mode", eiscpCommand: "listening-mode", logLabel: "Listening Mode", getOptions: () => ["stereo"] });
 
   const entity = { id: `${avrEntry}_listening_mode`, attributes: {} };
   const result = await handler.handle(entity, uc.SelectCommands.SelectOption, { option: "stereo" });
@@ -86,7 +91,12 @@ it("handle returns BadRequest for unknown command", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: {} };
   const result = await handler.handle(entity, "unknown-command" as any, {});
@@ -102,7 +112,12 @@ function makeCycleHandler() {
     const driver = { updateEntityAttributes: vi.fn() };
     const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
     const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
-    const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct"]);
+    const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+      entitySuffix: "_listening_mode",
+      eiscpCommand: "listening-mode",
+      logLabel: "Listening Mode",
+      getOptions: () => ["stereo", "direct"]
+    });
     return { handler, mockEiscp };
   });
 }
@@ -144,7 +159,12 @@ it("handle returns Ok for SelectOption (stereo)", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "direct" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectOption, { option: "stereo" });
@@ -163,7 +183,12 @@ it("handle returns Ok for SelectFirst", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "direct" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectFirst, {});
@@ -181,7 +206,12 @@ it("handle returns Ok for SelectLast", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "direct" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectLast, {});
@@ -199,7 +229,12 @@ it("handle returns Ok for SelectNext", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "stereo" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectNext, {});
@@ -217,7 +252,12 @@ it("handle wraps around for SelectNext with cycle at end", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "mono" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectNext, { cycle: true });
@@ -235,7 +275,12 @@ it("handle returns Ok for SelectPrevious", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "direct" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectPrevious, {});
@@ -253,7 +298,12 @@ it("handle wraps around for SelectPrevious with cycle at beginning", async () =>
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_listening_mode", "listening-mode", "Listening Mode", () => ["stereo", "direct", "mono"]);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_listening_mode",
+    eiscpCommand: "listening-mode",
+    logLabel: "Listening Mode",
+    getOptions: () => ["stereo", "direct", "mono"]
+  });
 
   const entity = { id: "M_1.2.3.4_main_listening_mode", attributes: { [uc.SelectAttributes.CurrentOption]: "stereo" } };
   const result = await handler.handle(entity, uc.SelectCommands.SelectPrevious, { cycle: true });
@@ -272,7 +322,13 @@ it("handle uses the custom send path instead of eiscp.command when one is given"
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue(undefined);
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_tuner_presets", "preset", "Tuner Presets", () => ["NPO FunX", "STRKSTAD"], undefined, sendOptionToAvr);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_tuner_presets",
+    eiscpCommand: "preset",
+    logLabel: "Tuner Presets",
+    getOptions: () => ["NPO FunX", "STRKSTAD"],
+    sendOptionToAvr: sendOptionToAvr
+  });
 
   const entity = { id: "M_1.2.3.4_main_tuner_presets", attributes: {} };
   const result = await handler.handle(entity, uc.SelectCommands.SelectOption, { option: "STRKSTAD" });
@@ -294,7 +350,13 @@ it("handle shows the option the sender resolved the selection to", async () => {
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue("STRKSTAD (DAB)");
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_tuner_presets", "preset", "Tuner Presets", () => ["STRKSTAD (DAB)", "STRKSTAD (FM)"], undefined, sendOptionToAvr);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_tuner_presets",
+    eiscpCommand: "preset",
+    logLabel: "Tuner Presets",
+    getOptions: () => ["STRKSTAD (DAB)", "STRKSTAD (FM)"],
+    sendOptionToAvr: sendOptionToAvr
+  });
 
   await handler.handle({ id: "M_1.2.3.4_main_tuner_presets", attributes: {} }, uc.SelectCommands.SelectOption, { option: "STRKSTAD" });
 
@@ -311,7 +373,13 @@ it("handle walks the station list with SelectNext and SelectFirst", async () => 
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue(undefined);
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_tuner_presets", "preset", "Tuner Presets", () => ["R10 80s", "NPO FunX"], undefined, sendOptionToAvr);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+    entitySuffix: "_tuner_presets",
+    eiscpCommand: "preset",
+    logLabel: "Tuner Presets",
+    getOptions: () => ["R10 80s", "NPO FunX"],
+    sendOptionToAvr: sendOptionToAvr
+  });
 
   const entity = { id: "M_1.2.3.4_main_tuner_presets", attributes: { [uc.SelectAttributes.CurrentOption]: "R10 80s" } };
   expect(await handler.handle(entity, uc.SelectCommands.SelectNext, {})).toBe(uc.StatusCodes.Ok);
@@ -330,7 +398,7 @@ it("handle returns BadRequest and sends nothing when no station is known", async
   const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_tuner_presets", "preset", "Tuner Presets", () => []);
+  const handler = new SelectEntityHandler(driver, connMgr, avrMgr, { entitySuffix: "_tuner_presets", eiscpCommand: "preset", logLabel: "Tuner Presets", getOptions: () => [] });
 
   const entity = { id: "M_1.2.3.4_main_tuner_presets", attributes: {} };
   expect(await handler.handle(entity, uc.SelectCommands.SelectFirst, {})).toBe(uc.StatusCodes.BadRequest);

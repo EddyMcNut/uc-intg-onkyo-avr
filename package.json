@@ -16,7 +16,7 @@
     "lint": "eslint --fix",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "test": "npm run build && vitest run",
-    "test:ci": "npm run build && vitest run --reporter=verbose --reporter=junit --outputFile=test-results.xml",
+    "test:ci": "vitest run --coverage --reporter=verbose --reporter=junit --outputFile=test-results.xml",
     "test:watch": "vitest",
     "coverage": "npm run build && vitest run --coverage",
     "start": "npm run build && node scripts/generate-simplecommands-doc.mjs && node dist/driver.js"
@@ -47,8 +47,7 @@
     "minimatch": "11.0.8"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "@types/node-fetch": "^2.6.13",
+    "@types/node": "22.20.7",
     "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "8.74.0",
     "@typescript-eslint/parser": "8.74.0",
@@ -57,7 +56,6 @@
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
     "prettier": "3.10.1",
-    "ts-node": "10.9.2",
     "typescript": "6.0.x",
     "vitest": "5.1.2"
   }

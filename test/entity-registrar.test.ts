@@ -1,3 +1,4 @@
+import * as uc from "@unfoldedcircle/integration-api";
 import { testMediaBrowser, testMediaBrowserServices } from "./helpers/mediaBrowserServices.js";
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect } from "vitest";
@@ -267,4 +268,19 @@ it("EntityRegistrar creates treble, bass, vocal, center and subwoofer sensors", 
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+it("media player browse answers ServerError instead of rejecting when browsing fails", async () => {
+  const module = await import("../src/entityRegistrar.js");
+  const EntityRegistrar = module.default as any;
+  const { avrStateManager } = await import("./helpers/avrState.js");
+  const mediaBrowser = testMediaBrowser(avrStateManager);
+  mediaBrowser.browseMedia = async () => {
+    throw new Error("Send command while not connected");
+  };
+  const registrar = new EntityRegistrar(avrStateManager, testAvrContexts, mediaBrowser, testConfigStore);
+
+  const mp = registrar.createMediaPlayerEntity("TX-RZ50 192.168.2.103 main", 80, async () => uc.StatusCodes.Ok);
+
+  await expect(mp.browse({ media_id: "", paging: new uc.Paging(1, 10) })).resolves.toBe(uc.StatusCodes.ServerError);
 });

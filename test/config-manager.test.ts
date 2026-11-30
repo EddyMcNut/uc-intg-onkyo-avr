@@ -5,15 +5,18 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 const mockExistsSync = vi.fn();
 const mockReadFileSync = vi.fn();
 const mockWriteFileSync = vi.fn();
+const mockRenameSync = vi.fn();
 
 vi.mock("node:fs", () => ({
   existsSync: mockExistsSync,
   readFileSync: mockReadFileSync,
   writeFileSync: mockWriteFileSync,
+  renameSync: mockRenameSync,
   default: {
     existsSync: mockExistsSync,
     readFileSync: mockReadFileSync,
-    writeFileSync: mockWriteFileSync
+    writeFileSync: mockWriteFileSync,
+    renameSync: mockRenameSync
   }
 }));
 

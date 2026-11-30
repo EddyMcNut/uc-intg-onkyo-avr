@@ -1,5 +1,5 @@
 import * as uc from "@unfoldedcircle/integration-api";
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";

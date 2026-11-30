@@ -1,6 +1,6 @@
 // Resolve configured input aliases against the names and IDs reported by the AVR.
 import { eiscpMappings } from "./eiscp-mappings.js";
-import { type AvrConfig } from "./configManager.js";
+import { type AvrConfig } from "./configConstants.js";
 import { normalizeAvrInputs, type AvrInput } from "./inputSourceStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { getAvrSourcesByPhysicalId } from "./avrSourceCatalog.js";

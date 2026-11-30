@@ -24,7 +24,7 @@ import { findBySegment } from "./titlePathIds.js";
 import { consumeTuneInListModeActive, getTuneInMenuBrowseState, resetTuneInMenuBrowseState, setTuneInMenuBrowseFrozen, setTuneInMenuNowPlayingStation } from "./tuneInMenuStore.js";
 import type { TuneInPresetStore } from "./tuneInBrowserStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
-import { AVR_DEFAULTS, DEFAULT_QUEUE_THRESHOLD } from "./configManager.js";
+import { AVR_DEFAULTS, DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import {
   DEEZER_SERVICE_ID,
   getBrowseServiceSelectSourceCommand,

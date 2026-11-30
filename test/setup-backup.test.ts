@@ -1,3 +1,4 @@
+import { completeDriverShell } from "./helpers/driverShell.js";
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import os from "os";
@@ -11,8 +12,7 @@ function mkTmpDir(prefix = "onkyo-test-") {
   return base;
 }
 
-// NOTE: We dynamically import the compiled driver (dist/driver.js) at runtime
-// so the tests run against the build artifact (matching CI: build then test).
+// The driver module is imported per test, after the config file it reads has been written.
 
 it("backup flow returns backup_data JSON", async () => {
   const tmp = mkTmpDir();
@@ -22,11 +22,10 @@ it("backup flow returns backup_data JSON", async () => {
     // Seed a sample config
     const sampleConfig = {
       avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }]
-    } as Partial<import("../src/configManager.js").IntegrationConfig>;
+    } as Partial<import("../src/configConstants.js").IntegrationConfig>;
     configStore.save(sampleConfig);
     console.log("on-disk-config (after src save):", fs.readFileSync(path.join(tmp, "config.json"), "utf-8"));
 
-    // Import compiled driver using a file:// URL (required on Windows ESM loader)
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
@@ -45,6 +44,7 @@ it("backup flow returns backup_data JSON", async () => {
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     // Step 1: start reconfigure (manager would do this)
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(true, {}));
@@ -108,7 +108,6 @@ it("restore flow applies provided backup_data", async () => {
     configStore.save({ avrs: [{ model: "OLD", ip: "0.0.0.0", port: 60128, zone: "main" }] });
     console.log("on-disk-config (after src save - restore test):", fs.readFileSync(path.join(tmp, "config.json"), "utf-8"));
 
-    // Import compiled driver using a file:// URL (required on Windows ESM loader)
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
@@ -127,10 +126,11 @@ it("restore flow applies provided backup_data", async () => {
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     // Create a backup payload to restore
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
-    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configManager.js").IntegrationConfig>;
+    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
     const payload = { meta: { driver_id: driverJson.driver_id, version: driverJson.version }, config: targetConfig };
     const payloadString = JSON.stringify(payload);
 
@@ -173,9 +173,10 @@ it("restore flow defaults missing TuneIn menu setting to mypresets", async () =>
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
-    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configManager.js").IntegrationConfig>;
+    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
     const payload = { meta: { driver_id: driverJson.driver_id, version: driverJson.version }, config: targetConfig };
     const payloadString = JSON.stringify(payload);
 
@@ -217,9 +218,10 @@ it("restore flow accepts intg-manager restore_from_backup payload", async () => 
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
-    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configManager.js").IntegrationConfig>;
+    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
     const payload = { meta: { driver_id: driverJson.driver_id, version: driverJson.version }, config: targetConfig };
     const payloadString = JSON.stringify(payload);
 
@@ -266,9 +268,10 @@ it("restore flow applies restore_data submitted from the restore form", async ()
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
-    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configManager.js").IntegrationConfig>;
+    const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
     const payload = { meta: { driver_id: driverJson.driver_id, version: driverJson.version }, config: targetConfig };
     const payloadString = JSON.stringify(payload);
 
@@ -309,6 +312,7 @@ it("backup flow exits setup when the backup form is submitted", async () => {
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(true, {}));
     expect(startResp).toBeInstanceOf(uc.RequestUserInput);
@@ -349,6 +353,7 @@ it("initial setup manual mode opens configuration form", async () => {
     drv.configStore = configStore;
     drv.handleConnect = async () => {};
     drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
+    completeDriverShell(drv, OnkyoDriver);
 
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(false, {}));
     expect(startResp).toBeInstanceOf(uc.RequestUserInput);

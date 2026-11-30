@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
 import SetupHandler from "../src/setupHandler.js";
 import { memoryConfigStore } from "./helpers/configStore.js";
-import type { AvrConfig, IntegrationConfig } from "../src/configManager.js";
+import type { AvrConfig, IntegrationConfig } from "../src/configConstants.js";
 import type { AvrInput } from "../src/inputSourceStore.js";
 
 type Discovery = { inputs: AvrInput[]; available: boolean; model?: string; ip?: string; port?: number };
@@ -212,6 +212,20 @@ describe("setup wizard: reconfigure", () => {
     const first = await setup.handle(new uc.UserDataResponse({ selectedAvr: "TX-NR7100 192.168.1.21" }));
     expect(title(first)).toMatch(/^Input Sources \(1\//);
     expect(queryInputSources).toHaveBeenCalledWith({ model: "TX-NR7100", ip: "192.168.1.21", port: 60128 });
+  });
+
+  it("compares the volume scale with the selected AVR: an unchanged discovered scale of the second AVR stays discovered", async () => {
+    const first = { ...AVR, volumeScale: 100, volumeScaleDiscovered: false } as AvrConfig;
+    const second = { ...OTHER_AVR, volumeScale: 80, volumeScaleDiscovered: true, createSensors: false } as AvrConfig;
+    const { setup, configStore } = createSetup({ avrs: [first, second] });
+    await setup.handle(reconfigure({ choice: "configure" }));
+    const page1 = await setup.handle(new uc.UserDataResponse({ selectedAvr: "TX-NR7100 192.168.1.21" }));
+    const page2 = await setup.handle(answer(page1));
+
+    const { action } = await finish(setup, await setup.handle(answer(page2)));
+
+    expect(action).toBeInstanceOf(uc.SetupComplete);
+    expect(configStore.get().avrs!.find((avr) => avr.ip === "192.168.1.21")).toMatchObject({ volumeScale: 80, volumeScaleDiscovered: true });
   });
 
   it("starts the integration settings of the selected AVR", async () => {

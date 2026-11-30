@@ -1,7 +1,8 @@
 import { PRESET_BAND_DAB } from "./avrInfoStore.js";
 import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
-import { IntegrationConfig, findAvrConfig, type ConfigSource } from "./configManager.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
+import { IntegrationConfig } from "./configConstants.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { SONG_INFO } from "./constants.js";

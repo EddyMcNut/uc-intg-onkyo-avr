@@ -5,7 +5,7 @@ import { parseAvrInfo } from "../src/avrInfoStore.js";
 import { setAvrInfo, resetAvrInfo } from "./helpers/avrInfo.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { AvrConfig } from "../src/configManager.js";
+import type { AvrConfig } from "../src/configConstants.js";
 
 const ENTITY_ID = "TX-RZ50 192.168.2.103 main";
 const AVR_CONFIG = { model: "TX-RZ50", ip: "192.168.2.103", zone: "main", useAvrReportedInputs: true } as AvrConfig;

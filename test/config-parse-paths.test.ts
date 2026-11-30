@@ -9,10 +9,12 @@ vi.mock("node:fs", () => ({
   existsSync: mockExistsSync,
   readFileSync: mockReadFileSync,
   writeFileSync: mockWriteFileSync,
-  default: { existsSync: mockExistsSync, readFileSync: mockReadFileSync, writeFileSync: mockWriteFileSync }
+  renameSync: vi.fn(),
+  default: { existsSync: mockExistsSync, readFileSync: mockReadFileSync, writeFileSync: mockWriteFileSync, renameSync: vi.fn() }
 }));
 
-const { ConfigStore, configPathFor, normalizeAvrConfig } = await import("../src/configManager.js");
+const { ConfigStore, configPathFor } = await import("../src/configManager.js");
+const { normalizeAvrConfig } = await import("../src/configConstants.js");
 const { ManualConfigParser } = await import("../src/manualConfigParser.js");
 
 // Characterization of the four ways an AVR setting is parsed:

@@ -2,7 +2,8 @@
 import { validateAvrPayload } from "./configValidation.js";
 import { AvrContextRegistry } from "./avrContext.js";
 import EiscpDriver from "./eiscp.js";
-import { EMPTY_CONFIG_SOURCE, type ConfigStore, type AvrConfig, type AvrZone, AVR_DEFAULTS, type IntegrationConfig } from "./configManager.js";
+import { EMPTY_CONFIG_SOURCE, type ConfigStore } from "./configManager.js";
+import { type AvrConfig, type AvrZone, AVR_DEFAULTS, type IntegrationConfig } from "./configConstants.js";
 import { DISCOVER_LISTENING_MODE, INTEGRATION_PREFERRED_LISTENING_MODE, getKnownListeningModes } from "./listeningModePreferences.js";
 import log, { setLogLevel } from "./loggers.js";
 import { type ParsedManualConfig } from "./manualConfigParser.js";

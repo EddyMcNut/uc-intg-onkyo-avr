@@ -1,4 +1,4 @@
-import { VOLUME_SCALE_AUTO, VOLUME_SCALE_FALLBACK, type AvrConfig, type VolumeScale } from "./configManager.js";
+import { VOLUME_SCALE_AUTO, VOLUME_SCALE_FALLBACK, type AvrConfig, type VolumeScale } from "./configConstants.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 
 export type VolumeScaleResolution = {

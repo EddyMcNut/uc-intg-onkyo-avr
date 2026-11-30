@@ -8,10 +8,12 @@ vi.mock("node:fs", () => ({
   existsSync: mockExistsSync,
   readFileSync: mockReadFileSync,
   writeFileSync: mockWriteFileSync,
+  renameSync: vi.fn(),
   default: {
     existsSync: mockExistsSync,
     readFileSync: mockReadFileSync,
-    writeFileSync: mockWriteFileSync
+    writeFileSync: mockWriteFileSync,
+    renameSync: vi.fn()
   }
 }));
 

@@ -6,7 +6,8 @@ import { Select, SelectStates } from "@unfoldedcircle/integration-api";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { ALL_SIMPLE_COMMANDS } from "./simpleCommands.js";
 import { getCompatibleListeningModes } from "./listeningModeFilters.js";
-import { AVR_DEFAULTS, buildPhysicalAvrId, findAvrConfig, type ConfigStore } from "./configManager.js";
+import { findAvrConfig, type ConfigStore } from "./configManager.js";
+import { AVR_DEFAULTS, buildPhysicalAvrId } from "./configConstants.js";
 import { getAvrSourceCatalog } from "./avrSourceCatalog.js";
 import { getEffectiveInputSourceOptions } from "./inputSourceResolver.js";
 import type { AvrContextRegistry } from "./avrContext.js";
@@ -42,6 +43,9 @@ import { SELECT_SUFFIXES } from "./sensorSuffixes.js";
 import { DIRAC_OPTION_LABELS } from "./diracSelect.js";
 import { createRemoteEntity as buildRemoteEntity } from "./remoteEntity.js";
 import type { AvrStateApi } from "./types.js";
+import log from "./loggers.js";
+
+const logSource = "entityRegistrar:";
 
 type CmdHandlerFn = (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
 type RawSendFn = (cmd: string) => Promise<void>;
@@ -246,7 +250,16 @@ export default class EntityRegistrar {
       }
     );
     if (cmdHandler) mediaPlayerEntity.setCmdHandler(cmdHandler);
-    mediaPlayerEntity.browse = async (options: uc.BrowseOptions) => {
+    // Never rejects, for the same reason as the command handler: the Integration API awaits browse without a catch.
+    const browse = async (options: uc.BrowseOptions) => {
+      try {
+        return await browseUnguarded(options);
+      } catch (err) {
+        log.error("%s [%s] browse failed: %s", logSource, avrEntry, err);
+        return uc.StatusCodes.ServerError;
+      }
+    };
+    const browseUnguarded = async (options: uc.BrowseOptions) => {
       // A title-path id the list the AVR shows cannot serve (a saved id, used while the AVR shows another list or
       // service): navigate there first.
       const target = pathTargetOf(options.media_id);
@@ -263,6 +276,7 @@ export default class EntityRegistrar {
 
       return this.mediaBrowser.browseMedia(avrEntry, options);
     };
+    mediaPlayerEntity.browse = browse;
     return mediaPlayerEntity;
   }
 

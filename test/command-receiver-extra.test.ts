@@ -137,15 +137,16 @@ describe("handleVolume", () => {
     expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: 25 });
   });
 
-  it("uses relative volume display", async () => {
+  it("relative display: dB on the volume sensor, the media player keeps its 0..100 volume", async () => {
     const { receiver, driverMock } = await makeReceiver({ config: makeIntegrationConfig({ volumeDisplay: "relative" }) });
 
     const avrUpdates = { command: "volume", argument: 50, zone: "main", iscpCommand: "MVL50", host: "1.2.3.4", port: 60128, model: "TX-RZ50" };
     const handlers = (receiver as any).eventHandlers;
     await handlers.volume(avrUpdates, "M 1.2.3.4 main", "main");
 
-    // scaledValue = 25, relative => 25 - 82 = -57
-    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: -57 });
+    // scaledValue = 25, relative => 25 - 82 = -57 dB on the sensor
+    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: 25 });
+    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main_volume_sensor", expect.objectContaining({ [uc.SensorAttributes.Value]: "-57 dB" }));
   });
 
   it("uses -oo dB for relative volume at or below zero", async () => {

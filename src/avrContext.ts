@@ -6,7 +6,7 @@ import { InputSourceStore } from "./inputSourceStore.js";
 import { AvrInfoStore } from "./avrInfoStore.js";
 import { TuneInPresetStore } from "./tuneInBrowserStore.js";
 import { createMenuBrowseState, type MenuBrowseOption, type MenuBrowseState } from "./menuBrowseState.js";
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { NetPathTracker } from "./netPathTracker.js";
 
 export class AvrContext {

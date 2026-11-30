@@ -1,7 +1,7 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import crypto from "crypto";
-import { IntegrationConfig } from "./configManager.js";
-import type { AvrStateApi } from "./types.js";
+import { IntegrationConfig } from "./configConstants.js";
+import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
 import { createTunerArtwork } from "./serviceThumbnails.js";
@@ -17,7 +17,7 @@ export class ZoneMediaRenderer {
     private readonly driver: uc.IntegrationAPI,
     private config: IntegrationConfig,
     private readonly mediaStateStore: ZoneAgnosticMediaStateStore,
-    private readonly avrStateApi: AvrStateApi
+    private readonly avrStateApi: AvrStateView
   ) {}
 
   public updateConfig(config: IntegrationConfig): void {
@@ -97,7 +97,7 @@ export class ZoneMediaRenderer {
 
         if (trackChanged || forceUpdate) {
           this.mediaStateStore.setCurrentTrackId(entityId, trackId);
-          const subSource = typeof (this.avrStateApi as AvrStateApi & { getSubSource?: (id: string) => string }).getSubSource === "function" ? this.avrStateApi.getSubSource(entityId) : "";
+          const subSource = this.avrStateApi.getSubSource(entityId);
           const mediaArtist = subSource === "tunein" ? zoneNowPlaying.artist || zoneNowPlaying.title || "unknown" : `${zoneNowPlaying.artist || "unknown"} (${zoneNowPlaying.album || "unknown"})`;
           this.driver.updateEntityAttributes(entityId, {
             [uc.MediaPlayerAttributes.MediaArtist]: mediaArtist,

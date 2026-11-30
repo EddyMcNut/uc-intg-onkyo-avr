@@ -130,3 +130,6 @@ node_modules
 config.json
 test-results.xml
 test.tap
+
+# Local AI-assistant skills lock file (not part of the integration)
+skills-lock.json

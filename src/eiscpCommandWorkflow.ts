@@ -1,4 +1,4 @@
-import { buildPhysicalAvrId } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { delay } from "./utils.js";
 import type { EiscpConfig } from "./eiscpTypes.js";

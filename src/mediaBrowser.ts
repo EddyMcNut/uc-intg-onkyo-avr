@@ -1,6 +1,6 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { MEDIA_BROWSING } from "./constants.js";
-import type { AvrStateApi } from "./types.js";
+import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
 import {
   DEEZER_BACK_ID,
@@ -74,7 +74,7 @@ function withPaging(options: uc.BrowseOptions): uc.BrowseOptions {
 export class MediaBrowser {
   constructor(
     // Only source and sub-source are read.
-    private readonly avrStateApi: Pick<AvrStateApi, "getSource" | "getSubSource">,
+    private readonly avrStateApi: Pick<AvrStateView, "getSource" | "getSubSource">,
     readonly services: MediaBrowserServices
   ) {}
 

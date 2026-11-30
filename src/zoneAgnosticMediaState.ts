@@ -1,4 +1,4 @@
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 
 export interface NowPlayingState {
   station?: string;

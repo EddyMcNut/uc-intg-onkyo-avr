@@ -1,5 +1,5 @@
 import type { AvrContextRegistry } from "./avrContext.js";
-import type { AvrConfig } from "./configManager.js";
+import type { AvrConfig } from "./configConstants.js";
 import { getAvrSourcesByPhysicalId } from "./avrSourceCatalog.js";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { getAliasesForReportedInput, getInputSourceAliases, isNetworkInputSource, resolveConfiguredInputSources } from "./inputSourcePreferences.js";

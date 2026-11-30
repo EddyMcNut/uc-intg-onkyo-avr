@@ -5,7 +5,7 @@
 // This module only decides. It updates the in-memory AVR stores (inputs, tuner presets) because whether they changed
 // decides which entities to rebuild, but it does no I/O: it neither writes the config nor touches entities nor logs.
 // The caller persists the config values, logs the outcome and re-registers entities.
-import { buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId, type AvrConfig } from "./configManager.js";
+import { buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId, type AvrConfig } from "./configConstants.js";
 import { isTunerPresetModeEnabled, parseTunerPresetMode } from "./configConstants.js";
 import { resolveAutoVolumeScale, type VolumeScaleResolution } from "./volumeScaleResolver.js";
 import { resolveInputSourceList } from "./inputSourceResolver.js";

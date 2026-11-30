@@ -2,7 +2,8 @@ import type { ConfigStore } from "./configManager.js";
 import type { MediaBrowser } from "./mediaBrowser.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes } from "@unfoldedcircle/integration-api";
-import { IntegrationConfig, buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId, resolveVolumeScale } from "./configManager.js";
+import { IntegrationConfig, buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId } from "./configConstants.js";
+import { volumeReport } from "./volumeConversion.js";
 import { resolveCanonicalInputSource, resolveInputSourceId } from "./inputSourceResolver.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { EiscpDriver } from "./eiscp.js";
@@ -309,20 +310,17 @@ export class CommandReceiver {
 
   private async handleVolume(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
     const eiscpValue = Number(avrUpdates.argument);
-    const volumeScale = resolveVolumeScale(this.config.volumeScale);
-    const adjustVolumeDispl = this.config.adjustVolumeDispl ?? true;
-    const volumeDisplay = String(this.config.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-    const avrDisplayValue = adjustVolumeDispl ? Math.round(eiscpValue / 2) : eiscpValue;
-    const scaledValue = Math.round((avrDisplayValue * 100) / volumeScale);
-    const volumeSensorValue = volumeDisplay === "relative" ? scaledValue - 82 : scaledValue;
+    const { slider, sensor } = volumeReport(eiscpValue, this.config);
 
+    // The media player's volume is always the 0..100 slider position (entity spec: 0..100); "relative" only changes
+    // how the volume sensor shows it.
     this.driver.updateEntityAttributes(entityId, {
-      [uc.MediaPlayerAttributes.Volume]: volumeSensorValue
+      [uc.MediaPlayerAttributes.Volume]: slider
     });
     this.avrStateApi.setVolume(entityId, eiscpValue);
     this.driver.updateEntityAttributes(`${entityId}_volume_sensor`, {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
-      [uc.SensorAttributes.Value]: volumeDisplay === "relative" ? (avrDisplayValue <= 0 ? "-oo dB" : `${volumeSensorValue} dB`) : volumeSensorValue
+      [uc.SensorAttributes.Value]: sensor
     });
   }
 

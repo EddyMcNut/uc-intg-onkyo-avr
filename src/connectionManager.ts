@@ -3,7 +3,7 @@
 import type { ConfigSource } from "./configManager.js";
 import log from "./loggers.js";
 import { ReconnectionManager } from "./reconnectionManager.js";
-import { AvrConfig, IntegrationConfig, DEFAULT_QUEUE_THRESHOLD } from "./configManager.js";
+import { AvrConfig, IntegrationConfig, DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import EiscpDriver from "./eiscp.js";
 import { PhysicalConnection, CreateCommandReceiverFn, QueryAllZonesStateFn, EiscpDriverFactory, type AvrStateApi } from "./types.js";
 import { CONNECTION_TIMEOUT } from "./constants.js";
@@ -13,6 +13,15 @@ const logSource = "connectionManager:";
 
 export type AvailabilityChangeFn = (physicalAVR: string, available: boolean) => void;
 
+export interface ConnectionManagerOptions {
+  // Creates the eISCP connection of an AVR (default: a real EiscpDriver).
+  createEiscpDriver?: EiscpDriverFactory;
+  // Current AVR state, for the command resolver of each connection.
+  stateReader?: AvrStateApi;
+  // Called with false when the TCP connection to an AVR is lost and with true when it is (re)established.
+  onAvailabilityChange?: AvailabilityChangeFn;
+}
+
 export default class ConnectionManager {
   private reconnectionManager: ReconnectionManager;
   private queryAllZonesState: QueryAllZonesStateFn;
@@ -20,23 +29,22 @@ export default class ConnectionManager {
   private readonly createEiscpDriver: EiscpDriverFactory;
   private readonly stateReader?: AvrStateApi;
   private readonly onAvailabilityChange?: AvailabilityChangeFn;
+  // AVRs whose reconnect waits until another client is done with them (see whileReconnectHeld).
+  private readonly reconnectHeld = new Set<string>();
 
   constructor(
     reconnectionManager: ReconnectionManager,
     queryAllZonesState: (physicalAvr: string, eiscp: EiscpDriver, context: string) => Promise<void>,
     private readonly avrContexts: AvrContextRegistry,
     private readonly configSource: ConfigSource,
-    createEiscpDriver?: EiscpDriverFactory,
-    stateReader?: AvrStateApi,
-    // Called with false when the TCP connection to an AVR is lost and with true when it is (re)established.
-    onAvailabilityChange?: AvailabilityChangeFn
+    options: ConnectionManagerOptions = {}
   ) {
-    this.onAvailabilityChange = onAvailabilityChange;
+    this.onAvailabilityChange = options.onAvailabilityChange;
     this.reconnectionManager = reconnectionManager;
     this.queryAllZonesState = queryAllZonesState;
-    this.stateReader = stateReader;
-    // Default to the concrete EiscpDriver so production callers need no change. Tests can inject a fake factory to avoid opening real TCP sockets.
-    this.createEiscpDriver = createEiscpDriver ?? ((config) => new EiscpDriver(config, this.avrContexts, this.configSource, this.stateReader));
+    this.stateReader = options.stateReader;
+    // The concrete EiscpDriver by default; tests inject a fake factory to avoid opening real TCP sockets.
+    this.createEiscpDriver = options.createEiscpDriver ?? ((config) => new EiscpDriver(config, this.avrContexts, this.configSource, this.stateReader));
   }
 
   getPhysicalConnection(physicalAVR: string): PhysicalConnection | undefined {
@@ -103,6 +111,10 @@ export default class ConnectionManager {
     // Reconnect by ourselves when the AVR drops a live connection; without this the entities stayed unavailable
     // until the Remote happened to subscribe or reconnect. Not for our own disconnect() (e.g. Remote standby).
     eiscpInstance.on("connectionLost", () => {
+      if (this.reconnectHeld.has(physicalAVR)) {
+        log.info(`${logSource} [${physicalAVR}] Connection taken over by another client, reconnecting once it is done`);
+        return;
+      }
       this.scheduleReconnect(physicalAVR, physicalConnection, physicalConnection.avrConfig ?? avrConfig);
     });
 
@@ -158,6 +170,24 @@ export default class ConnectionManager {
     }
   }
 
+  // Run `fn` while another client talks to the AVR, such as setup's input-source probe. The AVR keeps one connection
+  // per source address and the probe connects from the same address, so it drops ours; reconnecting while the probe
+  // still waits for its answer would drop the probe in turn (setup would then show no AVR-reported inputs). So no
+  // reconnect is scheduled for that AVR until `fn` is done; then it is, if the connection is still down.
+  async whileReconnectHeld<T>(physicalAVR: string, fn: () => Promise<T>): Promise<T> {
+    this.reconnectHeld.add(physicalAVR);
+    this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
+    try {
+      return await fn();
+    } finally {
+      this.reconnectHeld.delete(physicalAVR);
+      const connection = this.physicalConnections.get(physicalAVR);
+      if (connection && connection.avrConfig && !connection.eiscp.connected) {
+        this.scheduleReconnect(physicalAVR, connection, connection.avrConfig);
+      }
+    }
+  }
+
   cancelAllScheduledReconnections(): void {
     this.reconnectionManager.cancelAllScheduledReconnections();
   }
@@ -178,19 +208,24 @@ export default class ConnectionManager {
   }
 
   clearAllConnections(): void {
-    this.disconnectAll();
-    this.physicalConnections.clear();
+    for (const physicalAvr of [...this.physicalConnections.keys()]) this.removeConnection(physicalAvr);
   }
 
-  reconcilePhysicalConnections(desiredPhysicalAvrs: readonly string[]): void {
+  // Remove the connections of AVRs that are no longer configured. Returns the physical AVRs removed.
+  reconcilePhysicalConnections(desiredPhysicalAvrs: readonly string[]): string[] {
     const desired = new Set(desiredPhysicalAvrs);
-    for (const physicalAvr of this.physicalConnections.keys()) {
-      if (desired.has(physicalAvr)) continue;
-      this.reconnectionManager.cancelScheduledReconnection(physicalAvr);
-      const connection = this.physicalConnections.get(physicalAvr);
-      connection?.eiscp.disconnect();
-      this.physicalConnections.delete(physicalAvr);
-      log.info(`${logSource} [${physicalAvr}] Removed stale AVR connection`);
-    }
+    const removed = [...this.physicalConnections.keys()].filter((physicalAvr) => !desired.has(physicalAvr));
+    for (const physicalAvr of removed) this.removeConnection(physicalAvr);
+    return removed;
+  }
+
+  // Stop everything of one connection: its scheduled reconnect, the receiver's timers and the socket.
+  private removeConnection(physicalAvr: string): void {
+    const connection = this.physicalConnections.get(physicalAvr);
+    this.reconnectionManager.cancelScheduledReconnection(physicalAvr);
+    connection?.commandReceiver.cleanup();
+    connection?.eiscp.disconnect();
+    this.physicalConnections.delete(physicalAvr);
+    log.info(`${logSource} [${physicalAvr}] Removed AVR connection`);
   }
 }

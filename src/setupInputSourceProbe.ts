@@ -1,5 +1,6 @@
 import EiscpDriver from "./eiscp.js";
-import { EMPTY_CONFIG_SOURCE, buildEntityId } from "./configManager.js";
+import { EMPTY_CONFIG_SOURCE } from "./configManager.js";
+import { buildEntityId } from "./configConstants.js";
 import { collectAvrInputSources } from "./inputSourceResolver.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import { AvrContextRegistry } from "./avrContext.js";

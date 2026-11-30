@@ -1,5 +1,5 @@
 // Focused responsibility: Parse and validate manual configuration input
-import { LogLevel, AVR_DEFAULTS, parseBoolean, parseVolumeScale, type VolumeScale } from "./configManager.js";
+import { LogLevel, AVR_DEFAULTS, parseBoolean, parseVolumeScale, type VolumeScale } from "./configConstants.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import {
   parseAlbumArtUrl,

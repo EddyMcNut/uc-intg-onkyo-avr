@@ -57,15 +57,7 @@ describe("ConnectionManager availability callback", () => {
     eiscp.connect = vi.fn().mockResolvedValue({ model: "TX-RZ50", host: "192.0.2.60", port: 60128 });
     eiscp.waitForConnect = vi.fn().mockResolvedValue(undefined);
     const onAvailabilityChange = vi.fn();
-    const cm = new ConnectionManager(
-      new ReconnectionManager(),
-      async () => {},
-      testAvrContexts,
-      testConfigStore,
-      () => eiscp,
-      undefined,
-      onAvailabilityChange
-    );
+    const cm = new ConnectionManager(new ReconnectionManager(), async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => eiscp, onAvailabilityChange: onAvailabilityChange });
 
     await cm.createAndConnect("TX-RZ50 192.0.2.60", { model: "TX-RZ50", ip: "192.0.2.60", port: 60128, zone: "main" } as never, () => ({ setupEiscpListener: vi.fn() }) as never);
     eiscp.emit("close");

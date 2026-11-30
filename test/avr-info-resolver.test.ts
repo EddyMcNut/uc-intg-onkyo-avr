@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { resolveAvrInfo, configPatchFor, type AvrInfoZoneResolution } from "../src/avrInfoResolver.js";
 import { AvrContextRegistry } from "../src/avrContext.js";
 import { parseAvrInfo } from "../src/avrInfoStore.js";
-import { buildEntityId, buildPhysicalAvrId, type AvrConfig } from "../src/configManager.js";
+import { buildEntityId, buildPhysicalAvrId, type AvrConfig } from "../src/configConstants.js";
 
 const MODEL = "TX-RZ50";
 const IP = "1.2.3.4";

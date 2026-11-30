@@ -1,19 +1,9 @@
 /*jslint node:true nomen:true*/
 "use strict";
 import * as uc from "@unfoldedcircle/integration-api";
-import { SelectAttributes } from "@unfoldedcircle/integration-api";
 import EiscpDriver from "./eiscp.js";
-import {
-  ConfigStore,
-  configPathFor,
-  IntegrationConfig,
-  AvrConfig,
-  buildEntityId,
-  buildPhysicalAvrId,
-  physicalAvrIdFromEntityId,
-  DEFAULT_QUEUE_THRESHOLD,
-  normalizeAvrConfig
-} from "./configManager.js";
+import { ConfigStore, configPathFor } from "./configManager.js";
+import { IntegrationConfig, AvrConfig, buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId, DEFAULT_QUEUE_THRESHOLD, normalizeAvrConfig } from "./configConstants.js";
 import { CommandSender } from "./commandSender.js";
 import { CommandReceiver } from "./commandReceiver.js";
 import { ReconnectionManager } from "./reconnectionManager.js";
@@ -31,9 +21,7 @@ import { DIRAC_OPTION_LABELS, diracOptionToServiceKey } from "./diracSelect.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
 import ConnectCoordinator from "./connectCoordinator.js";
-import { AvrInstance, EiscpInstance, type AvrStateApi } from "./types.js";
-import { resolveAvrInfo, configPatchFor, type AvrInfoZoneResolution } from "./avrInfoResolver.js";
-import { tunerBandOfSource, tunerPresetCommandValue } from "./tunerPresetStore.js";
+import { AvrInstance, type AvrStateApi } from "./types.js";
 import { AvrContextRegistry } from "./avrContext.js";
 import { readDriverMetadata } from "./driverMetadata.js";
 import { setZoneEntitiesAvailability } from "./entityAvailability.js";
@@ -42,7 +30,11 @@ import { fileURLToPath } from "node:url";
 import { delay } from "./utils.js";
 import { SetupInputSourceProbe } from "./setupInputSourceProbe.js";
 import { EntityRegistrationCoordinator } from "./entityRegistrationCoordinator.js";
-import { ALL_SUFFIXES, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.js";
+import { ALL_SUFFIXES } from "./sensorSuffixes.js";
+import { AvrInfoRefresh } from "./avrInfoRefresh.js";
+import { AvrInfoApplier } from "./avrInfoApplier.js";
+import { EntityPublisher } from "./entityPublisher.js";
+import { createTunerPresetRecall } from "./tunerPresetRecall.js";
 
 const logSource = "driver:";
 
@@ -68,13 +60,18 @@ export default class Driver {
   private listeningModeHandler: SelectEntityHandler;
   private inputSelectorHandler: SelectEntityHandler;
   private tunerPresetsHandler: SelectEntityHandler;
-  private setupAvrInfoTimer: ReturnType<typeof setTimeout> | null = null;
-  private setupAvrInfoSecondRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  // Collects the AVR info (NRI) after a connect or setup save, and again while it is still settling.
+  private readonly avrInfoRefresh = new AvrInfoRefresh(
+    () => this.listPhysicalAvrs(),
+    (physicalAvr) => this.queryAvrInfo(physicalAvr)
+  );
   private diracHandler: SelectEntityHandler;
   private remoteEntityCommandHandler: remoteEntityCommandHandler;
   private subscriptionHandler: SubscriptionHandler;
   private connectCoordinator: ConnectCoordinator;
-  private entityRegistrationCoordinator?: EntityRegistrationCoordinator;
+  private entityRegistrationCoordinator: EntityRegistrationCoordinator;
+  private readonly entityPublisher: EntityPublisher;
+  private readonly avrInfoApplier: AvrInfoApplier;
   private readonly setupInputSourceProbe = new SetupInputSourceProbe();
 
   constructor() {
@@ -105,46 +102,66 @@ export default class Driver {
     if (this.config.logLevel) setLogLevel(this.config.logLevel);
     logGeneratedCount();
 
-    // Create connection manager (needs reconnectionManager and query callback)
-    this.connectionManager = new ConnectionManager(
-      this.reconnectionManager,
-      this.queryAllZonesState.bind(this),
-      this.avrContexts,
-      this.configStore,
-      undefined,
-      this.avrStateApi,
-      this.handleAvrAvailability.bind(this)
-    );
+    this.connectionManager = new ConnectionManager(this.reconnectionManager, this.queryAllZonesState.bind(this), this.avrContexts, this.configStore, {
+      stateReader: this.avrStateApi,
+      onAvailabilityChange: this.handleAvrAvailability.bind(this)
+    });
 
-    // Initialize entity registrar before handing it to helper classes
     // Media browsing for all entities, on the driver's state manager and registry.
     this.mediaBrowser = new MediaBrowser(this.avrStateApi, new MediaBrowserServices(this.avrContexts, this.configStore));
     this.entityRegistrar = new EntityRegistrar(this.avrStateApi, this.avrContexts, this.mediaBrowser, this.configStore);
 
-    // Initialize media browser with dependency injection
-
-    // initialize helpers
-    this.listeningModeHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, "_listening_mode", "listening-mode", "Listening Mode", (avrEntry) => {
-      const audioFormat = this.avrStateApi.getAudioFormat(avrEntry);
-      return this.entityRegistrar.getListeningModeOptions(audioFormat !== "unknown" ? audioFormat : undefined, avrEntry);
+    // Command handlers of the select entities and the remote entity.
+    this.listeningModeHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
+      entitySuffix: "_listening_mode",
+      eiscpCommand: "listening-mode",
+      logLabel: "Listening Mode",
+      getOptions: (avrEntry) => {
+        const audioFormat = this.avrStateApi.getAudioFormat(avrEntry);
+        return this.entityRegistrar.getListeningModeOptions(audioFormat !== "unknown" ? audioFormat : undefined, avrEntry);
+      }
     });
-    this.inputSelectorHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, "_input_selector", "input-selector", "Input Selector", (avrEntry) =>
-      this.entityRegistrar.getInputSelectorOptions(avrEntry)
-    );
-    this.tunerPresetsHandler = new SelectEntityHandler(
-      this.driver,
-      this.connectionManager,
-      this.avrInstances,
-      "_tuner_presets",
-      "preset",
-      "Tuner Presets",
-      (avrEntry) => this.entityRegistrar.getTunerPresetOptions(avrEntry),
-      undefined,
-      this.sendTunerPreset.bind(this)
-    );
-    this.diracHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, "_dirac", "dirac", "Dirac", () => [...DIRAC_OPTION_LABELS], diracOptionToServiceKey);
+    this.inputSelectorHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
+      entitySuffix: "_input_selector",
+      eiscpCommand: "input-selector",
+      logLabel: "Input Selector",
+      getOptions: (avrEntry) => this.entityRegistrar.getInputSelectorOptions(avrEntry)
+    });
+    this.tunerPresetsHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
+      entitySuffix: "_tuner_presets",
+      eiscpCommand: "preset",
+      logLabel: "Tuner Presets",
+      getOptions: (avrEntry) => this.entityRegistrar.getTunerPresetOptions(avrEntry),
+      sendOptionToAvr: createTunerPresetRecall(this.avrContexts, this.avrStateApi)
+    });
+    this.diracHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
+      entitySuffix: "_dirac",
+      eiscpCommand: "dirac",
+      logLabel: "Dirac",
+      getOptions: () => [...DIRAC_OPTION_LABELS],
+      optionToArg: diracOptionToServiceKey
+    });
     this.remoteEntityCommandHandler = new remoteEntityCommandHandler(this.driver, this.connectionManager, this.avrInstances, this.avrStateApi, this.avrContexts);
     this.subscriptionHandler = new SubscriptionHandler(this.connectionManager, this.avrInstances, this.avrStateQuery);
+    this.entityPublisher = new EntityPublisher({
+      driver: this.driver,
+      entityRegistrar: this.entityRegistrar,
+      inputSelectorHandler: this.inputSelectorHandler,
+      remoteEntityCommandHandler: this.remoteEntityCommandHandler,
+      tunerPresetsHandler: this.tunerPresetsHandler,
+      registrationCoordinator: () => this.entityRegistrationCoordinator,
+      createRawSend: this.createRawSend.bind(this),
+      avrInstances: this.avrInstances
+    });
+    this.avrInfoApplier = new AvrInfoApplier({
+      configStore: this.configStore,
+      avrContexts: this.avrContexts,
+      publisher: this.entityPublisher,
+      getConfig: () => this.config,
+      setConfig: (config) => (this.config = config),
+      refreshZoneRuntimeConfig: this.refreshZoneRuntimeConfig.bind(this),
+      noteReply: (physicalAvr, changed) => this.avrInfoRefresh.noteReply(physicalAvr, changed)
+    });
     this.entityRegistrationCoordinator = this.createEntityRegistrationCoordinator();
 
     // Create connect coordinator — orchestrates physical connections, zone instances, and initial queries
@@ -170,7 +187,7 @@ export default class Driver {
     if (!this.setupHandler) {
       const host = {
         driver: this.driver,
-        getConfigDirPath: () => (this.driver.getConfigDirPath ? this.driver.getConfigDirPath() : undefined),
+        getConfigDirPath: () => this.driver.getConfigDirPath(),
         onConfigSaved: async () => {
           const nextConfig = this.configStore.load();
           this.reconcileConfiguration(nextConfig);
@@ -179,20 +196,23 @@ export default class Driver {
           this.registerAvailableEntities();
           await this.handleConnect();
           for (const avrConfig of this.config.avrs ?? []) {
-            this.updateInputSourceOptions(avrConfig);
+            this.entityPublisher.updateInputSourceOptions(avrConfig);
           }
-          this.schedulePostSetupAvrInfoQuery();
         },
         onConfigCleared: async () => {
+          this.avrInfoRefresh.cancel();
           this.reconcileConfiguration({ avrs: [] });
           this.configStore.clear();
           this.config = this.configStore.load();
           if (this.config.logLevel) setLogLevel(this.config.logLevel);
           this.avrInstances.clear();
           this.connectionManager.clearAllConnections();
+          this.avrContexts.clear();
+          this.avrStateApi.clearAllState();
           await this.driver.setDeviceState(uc.DeviceStates.Disconnected);
         },
-        queryInputSources: ({ model, ip, port }: { model: string; ip: string; port: number }) => this.setupInputSourceProbe.query(model, ip, port),
+        queryInputSources: ({ model, ip, port }: { model: string; ip: string; port: number }) =>
+          this.connectionManager.whileReconnectHeld(buildPhysicalAvrId(model, ip), () => this.setupInputSourceProbe.query(model, ip, port)),
         log,
         configStore: this.configStore
       };
@@ -203,16 +223,22 @@ export default class Driver {
 
   private registerAvailableEntities(): void {
     log.info("%s Registering available entities from config", logSource);
-    if (!this.entityRegistrar) this.entityRegistrar = new EntityRegistrar(this.avrStateApi, this.avrContexts, this.mediaBrowser, this.configStore);
-    this.entityRegistrationCoordinator ??= this.createEntityRegistrationCoordinator();
     this.entityRegistrationCoordinator.register(this.config.avrs ?? [], (config) => buildEntityId(config.model, config.ip, config.zone), this.createRawSend.bind(this));
   }
 
+  // Forget everything of the zones and AVRs that `nextConfig` no longer has: connections, zone instances, available
+  // entities, zone state and the AVR's runtime context (presets, inputs, menus). Without that, deleting an AVR and
+  // adding it again brought back its old presets and browse state.
   private reconcileConfiguration(nextConfig: IntegrationConfig): void {
-    const removedZones = typeof this.connectCoordinator?.reconcile === "function" ? this.connectCoordinator.reconcile(nextConfig) : [];
-    const availablePool = this.driver.getAvailableEntities?.();
-    if (!availablePool) return;
+    const removedZones = this.connectCoordinator.reconcile(nextConfig);
+    const keptPhysicalAvrs = new Set((nextConfig.avrs ?? []).map((avr) => buildPhysicalAvrId(avr.model, avr.ip)));
+    for (const entityId of removedZones) {
+      this.avrStateApi.clearState(entityId);
+      const physicalAVR = physicalAvrIdFromEntityId(entityId);
+      if (physicalAVR && !keptPhysicalAvrs.has(physicalAVR)) this.avrContexts.delete(physicalAVR);
+    }
 
+    const availablePool = this.driver.getAvailableEntities();
     for (const entityId of removedZones) {
       for (const id of [entityId, ...ALL_SUFFIXES.map((suffix) => `${entityId}${suffix}`)]) {
         if (availablePool.contains(id)) availablePool.removeEntity(id);
@@ -229,62 +255,10 @@ export default class Driver {
       diracHandler: this.diracHandler,
       remoteEntityCommandHandler: this.remoteEntityCommandHandler,
       sharedCommandHandler: this.sharedCmdHandler.bind(this),
-      registerEntity: this.registerEntity.bind(this),
+      registerEntity: (entity, avrEntry) => this.entityPublisher.registerEntity(entity, avrEntry),
       logDisabled: (message) => log.info(message),
-      updateEntityAttributes: (entityId, attributes) => {
-        if (typeof this.driver.updateEntityAttributes === "function") this.driver.updateEntityAttributes(entityId, attributes);
-      }
+      updateEntityAttributes: (entityId, attributes) => this.driver.updateEntityAttributes(entityId, attributes)
     });
-  }
-
-  // Re-register a single media player, e.g. after the volume scale was resolved from the AVR.
-  private registerMediaPlayer(avrConfig: AvrConfig): void {
-    this.entityRegistrationCoordinator?.registerMediaPlayer(avrConfig, this.createRawSend.bind(this));
-  }
-
-  // Re-register a single input selector, e.g. after the input source list was resolved from the AVR. Its options are part of the entity definition, so a plain attribute update would not reach a manager that has not instantiated it yet.
-  private registerInputSelector(avrConfig: AvrConfig): void {
-    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
-    const handler = this.inputSelectorHandler?.handle.bind(this.inputSelectorHandler);
-    const entities = [this.entityRegistrar.createInputSelectorSelectEntity(avrEntry, handler)] as uc.Entity[];
-    for (const entity of entities) {
-      this.registerEntity(entity, avrEntry);
-    }
-  }
-
-  // Re-register the remote so its reported-source page reflects the latest NRI snapshot.
-  private registerRemoteEntity(avrConfig: AvrConfig): void {
-    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
-    const handler = this.remoteEntityCommandHandler?.handle.bind(this.remoteEntityCommandHandler);
-    this.registerEntity(this.entityRegistrar.createRemoteEntity(avrEntry, handler), avrEntry);
-  }
-
-  // Recall a tuner preset slot: the option from the select entity is mapped back to the slot number the AVR reported it in, and sent as `PRS<slot in hex>`. An option without a band ("STRKSTAD", saved in an activity before such names got one) is still accepted: it recalls the slot on the current band. The raw command is used on purpose: `PRS` is documented as "Preset No. 1-40 in hexadecimal", so the value has to be exactly that hex slot. Presets are a property of the AVR, not of a zone, so the command is sent for the main zone.
-  private async sendTunerPreset(eiscp: EiscpInstance, avrEntry: string, _zone: string, option: string): Promise<string | undefined> {
-    const physicalAVR = physicalAvrIdFromEntityId(avrEntry);
-    const presets = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets : undefined;
-    const preset = presets?.findByLabel(option) ?? presets?.findByName(option, tunerBandOfSource(this.avrStateApi.getSource(avrEntry)));
-    if (!preset) {
-      log.warn("%s Tuner preset '%s' is not one of the stations the AVR reported, nothing sent", logSource, option);
-      throw new Error(`Unknown tuner preset: ${option}`);
-    }
-
-    const value = tunerPresetCommandValue(preset.slot);
-    log.debug("%s [%s] Selecting tuner preset '%s': slot %d (band %s) -> PRS%s", logSource, physicalAVR, preset.name, preset.slot, preset.band, value);
-    await eiscp.raw(`PRS${value}`);
-    return presets?.labelBySlot(preset.slot);
-  }
-
-  private registerEntity(entity: uc.Entity, avrEntry: string): void {
-    // Re-registration (e.g. after a config save) must replace the existing entity so updated
-    // definitions take effect — addAvailableEntity silently keeps the old entity otherwise.
-    const availablePool = this.driver.getAvailableEntities?.();
-    if (availablePool && availablePool.contains(entity.id)) {
-      log.info("%s [%s] Re-registering existing entity with updated definition: %s", logSource, avrEntry, entity.id);
-      availablePool.removeEntity(entity.id);
-    }
-    this.driver.addAvailableEntity(entity);
-    log.info("%s [%s] Entity registered: %s", logSource, avrEntry, entity.id);
   }
 
   private createRawSend(avrConfig: AvrConfig): (cmd: string) => Promise<void> {
@@ -295,129 +269,34 @@ export default class Driver {
     };
   }
 
-  // Ask every configured AVR for its info document (NRI), once per AVR. This is a deliberate collection on every setup save: the AVR info carries the presets, inputs, services and the maximum display volume, all of which can be relevant to a config the user just changed. It deliberately bypasses the staleness check of the regular state query.
-  private async triggerAvrInfoQuery(): Promise<void> {
-    const queried = new Set<string>();
-    for (const avrConfig of this.config.avrs ?? []) {
-      const physicalAVR = buildPhysicalAvrId(avrConfig.model, avrConfig.ip);
-      if (queried.has(physicalAVR)) {
-        continue;
-      }
-      queried.add(physicalAVR);
+  // The physical AVRs in the config, each once.
+  private listPhysicalAvrs(): string[] {
+    return [...new Set((this.config.avrs ?? []).map((avrConfig) => buildPhysicalAvrId(avrConfig.model, avrConfig.ip)))];
+  }
 
-      const eiscp = this.connectionManager?.getPhysicalConnection(physicalAVR)?.eiscp;
-      if (!eiscp || !eiscp.connected) {
-        log.debug("%s [%s] Not connected, cannot collect the AVR info", logSource, buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone));
-        continue;
-      }
+  // Ask one AVR for its info document (NRI): the AVR info carries the presets, inputs, services and the maximum display
+  // volume, all of which can be relevant to a config the user just changed. It deliberately bypasses the staleness
+  // check of the regular state query. NRI is a device-wide document: one query per AVR, for its first configured zone.
+  private async queryAvrInfo(physicalAVR: string): Promise<void> {
+    const avrConfig = (this.config.avrs ?? []).find((avr) => buildPhysicalAvrId(avr.model, avr.ip) === physicalAVR);
+    if (!avrConfig) return;
+    const eiscp = this.connectionManager.getPhysicalConnection(physicalAVR)?.eiscp;
+    if (!eiscp || !eiscp.connected) {
+      log.debug("%s [%s] Not connected, cannot collect the AVR info", logSource, buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone));
+      return;
+    }
 
-      log.info("%s [%s] Collecting the AVR info after the config was saved...", logSource, physicalAVR);
-      try {
-        await eiscp.command({ zone: avrConfig.zone, command: "avr-info", args: "query" });
-      } catch (err) {
-        log.warn("%s [%s] Failed to collect the AVR info after the config was saved:", logSource, physicalAVR, err);
-      }
+    log.info("%s [%s] Collecting the AVR info...", logSource, physicalAVR);
+    try {
+      await eiscp.command({ zone: avrConfig.zone, command: "avr-info", args: "query" });
+    } catch (err) {
+      log.warn("%s [%s] Failed to collect the AVR info:", logSource, physicalAVR, err);
     }
   }
 
-  private schedulePostSetupAvrInfoQuery(): void {
-    if (this.setupAvrInfoTimer) {
-      clearTimeout(this.setupAvrInfoTimer);
-    }
-    if (this.setupAvrInfoSecondRetryTimer) {
-      clearTimeout(this.setupAvrInfoSecondRetryTimer);
-    }
-    this.setupAvrInfoTimer = setTimeout(() => {
-      this.setupAvrInfoTimer = null;
-      void this.triggerAvrInfoQuery();
-
-      // Some AVRs answer the first NRI request with an incomplete preset snapshot while their
-      // tuner database is still settling. Give them one more chance without requiring a remote
-      // reboot; later complete replies replace the transient list normally.
-      this.setupAvrInfoSecondRetryTimer = setTimeout(() => {
-        this.setupAvrInfoSecondRetryTimer = null;
-        void this.triggerAvrInfoQuery();
-      }, 20_000);
-    }, 10_000);
-  }
-
-  // Act on what the AVR reported about itself (see avrInfoResolver.ts for what is resolved). A resolved volume scale replaces "auto" in the config and is saved, so it behaves exactly like a value the user entered: it is never determined again. An input source list that the AVR cannot provide is saved as "manual" for the same reason. The entities carrying these settings are re-registered, since they are part of their entity options, and the runtime configs are refreshed so they take effect from the next update on.
+  // An NRI reply arrived for the AVR of `entityId` (see AvrInfoApplier).
   private handleAvrInfo(entityId: string): void {
-    const resolution = resolveAvrInfo(this.config.avrs ?? [], entityId, this.avrContexts);
-    if (!resolution) {
-      return;
-    }
-
-    if (resolution.inputsUpdate) {
-      log.debug("%s [%s] Input source list 'auto' resolved: %s", logSource, resolution.inputsUpdate.zoneEntry, resolution.inputsUpdate.reason);
-    }
-    if (resolution.presetsUpdate) {
-      const { zoneEntry, names } = resolution.presetsUpdate;
-      log.debug("%s [%s] Tuner presets collected from the AVR: %d station(s): %s", logSource, zoneEntry, names.length, names.join(", "));
-    }
-
-    const changedZones: AvrConfig[] = [];
-    let configChanged = false;
-    for (const zone of resolution.zones) {
-      const stored = this.storeResolvedZoneConfig(zone);
-      configChanged ||= stored;
-
-      if (zone.inputsResolved) {
-        // Push the AVR spelling directly to already-instantiated entities. Re-registering the available definitions
-        // is needed for entities not instantiated yet, but an existing remote entity may otherwise keep the old
-        // built-in alias list.
-        this.updateInputSourceOptions(zone.avrConfig);
-      }
-      if (zone.tunerPresets) {
-        this.registerTunerPresetsEntity(zone.avrConfig);
-        this.updateTunerPresetsOptions(zone.avrConfig, resolution.presetsChanged);
-      }
-      if (stored || zone.avrDataChanged) {
-        changedZones.push(zone.avrConfig);
-      }
-    }
-
-    if (changedZones.length === 0) {
-      return;
-    }
-
-    this.config = configChanged ? this.configStore.load() : this.config;
-    for (const changedZone of changedZones) {
-      // Register and refresh with the value from the saved config, since that is what is persisted now.
-      const updatedConfig = this.config.avrs?.find((a) => a.ip === changedZone.ip && a.zone === changedZone.zone) ?? changedZone;
-      this.registerMediaPlayer(updatedConfig);
-      this.registerInputSelector(updatedConfig);
-      if (updatedConfig.createRemoteEntity === true) {
-        this.registerRemoteEntity(updatedConfig);
-      }
-      this.refreshZoneRuntimeConfig(updatedConfig);
-    }
-  }
-
-  // Save the config values resolved for one zone, in a single write. Returns true when something was stored.
-  private storeResolvedZoneConfig(zone: AvrInfoZoneResolution): boolean {
-    const patch = configPatchFor(zone);
-    if (!patch) {
-      return false;
-    }
-
-    const { avrConfig, zoneEntry, volumeScale, disableReportedInputs } = zone;
-    const stored = this.configStore.patchAvr(avrConfig.ip, avrConfig.zone, patch);
-    if (volumeScale) {
-      if (stored) {
-        log.debug("%s [%s] Volume scale 'auto' resolved to 0-%d: %s", logSource, zoneEntry, volumeScale.scale, volumeScale.reason);
-      } else {
-        log.warn("%s [%s] Could not store the resolved volume scale 0-%d in the config", logSource, zoneEntry, volumeScale.scale);
-      }
-    }
-    if (disableReportedInputs !== undefined) {
-      if (stored) {
-        log.debug("%s [%s] AVR-reported input names disabled: %s", logSource, zoneEntry, disableReportedInputs);
-      } else {
-        log.error("%s [%s] Could not disable AVR-reported input names in the config", logSource, zoneEntry);
-      }
-    }
-    return stored;
+    this.avrInfoApplier.apply(entityId);
   }
 
   // Grey out (or restore) every entity of an AVR's configured zones when its TCP connection drops (or comes back).
@@ -426,55 +305,6 @@ export default class Driver {
       .filter((avrConfig) => buildPhysicalAvrId(avrConfig.model, avrConfig.ip) === physicalAVR)
       .map((avrConfig) => buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone));
     setZoneEntitiesAvailability(this.driver, zoneEntityIds, available, this.avrStateApi);
-  }
-
-  // Push the stations the AVR reported into the existing tuner presets select entity.
-  private updateTunerPresetsOptions(avrConfig: AvrConfig, logUpdate = true): void {
-    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
-    const options = this.entityRegistrar.getTunerPresetOptions(avrEntry);
-    if (logUpdate) {
-      log.debug("%s [%s] Updating Tuner Presets select with %d station(s)", logSource, avrEntry, options.length);
-    }
-    this.driver.updateEntityAttributes(`${avrEntry}_tuner_presets`, { [SelectAttributes.Options]: options });
-  }
-
-  // Push the current AVR-reported names to both entities that expose source options.
-  private updateInputSourceOptions(avrConfig: AvrConfig): void {
-    if (typeof this.driver.updateEntityAttributes !== "function") {
-      return;
-    }
-
-    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
-    const options = this.entityRegistrar.getInputSelectorOptions(avrEntry);
-    this.driver.updateEntityAttributes(`${avrEntry}_input_selector`, { [SelectAttributes.Options]: options });
-    this.driver.updateEntityAttributes(avrEntry, { [uc.MediaPlayerAttributes.SourceList]: options });
-  }
-
-  // Send the current option lists to a freshly subscribed entity. Updates sent before the Remote instantiated an
-  // entity (e.g. presets read from NRI during setup) are dropped, so without this the select can stay empty.
-  private pushOptionsOnSubscribe(entityId: string): void {
-    if (typeof this.driver.updateEntityAttributes !== "function") {
-      return;
-    }
-    const avrEntry = baseEntityIdOf(entityId);
-    if (!this.avrInstances.has(avrEntry)) {
-      return;
-    }
-    if (entityId === avrEntry) {
-      this.driver.updateEntityAttributes(entityId, { [uc.MediaPlayerAttributes.SourceList]: this.entityRegistrar.getInputSelectorOptions(avrEntry) });
-    } else if (entityId === `${avrEntry}${SELECT_SUFFIXES.inputSelector}`) {
-      this.driver.updateEntityAttributes(entityId, { [SelectAttributes.Options]: this.entityRegistrar.getInputSelectorOptions(avrEntry) });
-    } else if (entityId === `${avrEntry}${SELECT_SUFFIXES.tunerPresets}`) {
-      this.driver.updateEntityAttributes(entityId, { [SelectAttributes.Options]: this.entityRegistrar.getTunerPresetOptions(avrEntry) });
-    }
-  }
-
-  // Replace the available definition so managers that ignore updates to uninstantiated entities refresh it.
-  private registerTunerPresetsEntity(avrConfig: AvrConfig): void {
-    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
-    const handler = this.tunerPresetsHandler?.handle.bind(this.tunerPresetsHandler);
-    const entity = this.entityRegistrar.createTunerPresetsSelectEntity(avrEntry, handler);
-    this.registerEntity(entity, avrEntry);
   }
 
   // Push a refreshed per-zone runtime config into the live command handlers after a config change.
@@ -504,6 +334,7 @@ export default class Driver {
         log.info(`${logSource} ===== ENTER STANDBY EVENT RECEIVED =====`);
         log.info(`${logSource} Remote entering standby, disconnecting AVR(s) to save battery...`);
         this.connectionManager.cancelAllScheduledReconnections();
+        this.avrInfoRefresh.cancel();
         this.connectionManager.disconnectAll();
         await this.driver.setDeviceState(uc.DeviceStates.Disconnected);
       });
@@ -611,12 +442,7 @@ export default class Driver {
     }
 
     // Query AVR info only after all configured entities have been registered.
-    await this.triggerAvrInfoQuery();
-    if (hasInstances) {
-      // The first NRI query can race the AVR's initial TCP/state setup after an integration update.
-      // Retry once after the connection has settled, as the setup-save path already does.
-      this.schedulePostSetupAvrInfoQuery();
-    }
+    await this.avrInfoRefresh.start();
   }
 
   private runEventHandler(name: string, handler: () => Promise<void>): Promise<void> {
@@ -637,7 +463,7 @@ export default class Driver {
       return this.runEventHandler("SubscribeEntities", async () => {
         log.info("%s Entities subscribed: %s", logSource, entityIds.join(", "));
         for (const entityId of entityIds) {
-          this.pushOptionsOnSubscribe(entityId);
+          this.entityPublisher.pushOptionsOnSubscribe(entityId);
           await this.subscriptionHandler.handle(entityId);
         }
       });
@@ -677,6 +503,12 @@ export default class Driver {
 
 // Auto-instantiate when run directly (not when imported, e.g. in tests)
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  // Last resort: Node ends the process on an unhandled rejection, which takes every entity of every AVR offline
+  // until the Remote restarts the integration. Handlers catch their own errors; anything that still slips through
+  // is logged instead.
+  process.on("unhandledRejection", (reason) => {
+    log.error("%s Unhandled promise rejection:", logSource, reason);
+  });
   const driver = new Driver();
-  driver.init();
+  void driver.init();
 }

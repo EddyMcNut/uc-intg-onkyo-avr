@@ -246,7 +246,13 @@ describe("Dirac send path (SelectEntityHandler with diracOptionToServiceKey)", (
     const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
     const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
-    const handler = new SelectEntityHandler(driver, connMgr, avrMgr, "_dirac", "dirac", "Dirac", () => [...DIRAC_OPTION_LABELS], diracOptionToServiceKey);
+    const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
+      entitySuffix: "_dirac",
+      eiscpCommand: "dirac",
+      logLabel: "Dirac",
+      getOptions: () => [...DIRAC_OPTION_LABELS],
+      optionToArg: diracOptionToServiceKey
+    });
     return { handler, mockEiscp, driver };
   }
 

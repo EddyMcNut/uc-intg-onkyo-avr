@@ -174,4 +174,117 @@ describe("EiscpDriver TCP lifecycle", () => {
     driver.disconnect();
     await closeServer(server);
   });
+
+  it("closes the connection when the AVR answers neither a command nor the power query that follows", async () => {
+    // An AVR that lost mains power or network: the TCP connection still looks open, but nothing comes back.
+    const received: string[] = [];
+    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data.toString("latin1"))));
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, replyTimeoutMs: 100 }, testAvrContexts, testConfigStore);
+    const lost = new Promise<void>((resolve) => driver.once("connectionLost", resolve));
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    await driver.raw("MVLUP");
+    await lost;
+
+    expect(driver.connected).toBe(false);
+    expect(received.join("")).toMatch(/MVLUP[\s\S]*PWRQSTN/);
+    await closeServer(server);
+  });
+
+  it("keeps the connection when only the power query is answered (a command without a reply of its own)", async () => {
+    const { server, port } = await startServer((socket) =>
+      socket.on("data", (data) => {
+        if (data.toString("latin1").includes("PWRQSTN")) socket.write(createEiscpPacket("PWR00"));
+      })
+    );
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, replyTimeoutMs: 100 }, testAvrContexts, testConfigStore);
+    let lost = false;
+    driver.on("connectionLost", () => (lost = true));
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    await driver.raw("OSDUP");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(lost).toBe(false);
+    expect(driver.connected).toBe(true);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
+  it("sends no power query after a command the AVR answers", async () => {
+    const received: string[] = [];
+    const { server, port } = await startServer((socket) =>
+      socket.on("data", (data) => {
+        received.push(data.toString("latin1"));
+        socket.write(createEiscpPacket("PWR01"));
+      })
+    );
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, replyTimeoutMs: 100 }, testAvrContexts, testConfigStore);
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    await driver.raw("PWR01");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(received.join("")).not.toContain("PWRQSTN");
+    expect(driver.connected).toBe(true);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
+  it("sends nothing at all while idle, also when the AVR stays silent", async () => {
+    const received: Buffer[] = [];
+    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data)));
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, replyTimeoutMs: 50 }, testAvrContexts, testConfigStore);
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(Buffer.concat(received).length).toBe(0);
+    expect(driver.connected).toBe(true);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
+  it("sends the last value of a slider drag: newer absolute volumes replace the one waiting in the send queue", async () => {
+    const received: string[] = [];
+    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data.toString("latin1"))));
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, sendDelay: 100 }, testAvrContexts, testConfigStore);
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    // Values arrive as separate events, faster than the send pacing (100 ms).
+    const sends: Promise<void>[] = [];
+    for (const value of ["MVL20", "MVL28", "MVL30", "MVL3C"]) {
+      sends.push(driver.rawLatest(value));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await Promise.all(sends);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const volumes = received.join("").match(/MVL[0-9A-F]{2}/g);
+    expect(volumes).toEqual(["MVL20", "MVL3C"]); // the first goes out at once, the last one wins over the ones in between
+    driver.disconnect();
+    await closeServer(server);
+  });
+
+  it("skips a header that claims an impossible frame size and still reads the frame after it", async () => {
+    const bogus = Buffer.alloc(16);
+    bogus.write("ISCP", 0, "ascii");
+    bogus.writeUInt32BE(16, 4);
+    bogus.writeUInt32BE(0x7fffffff, 8); // ~2 GB: waiting for it would only grow the buffer
+    const { server, port } = await startServer((socket) => socket.write(Buffer.concat([bogus, createEiscpPacket("PWR01")])));
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port }, testAvrContexts, testConfigStore);
+    const update = new Promise<{ command?: string; argument?: unknown }>((resolve) => driver.once("data", resolve));
+
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    await expect(update).resolves.toMatchObject({ command: "system-power", argument: "on" });
+    driver.disconnect();
+    await closeServer(server);
+  });
 });

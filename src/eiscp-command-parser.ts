@@ -6,7 +6,7 @@ import { hasServiceCapability, toServiceId } from "./networkServices.js";
 import { parseAvrInfo } from "./avrInfoStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { browseServiceOfNetCode } from "./browseServiceContract.js";
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import log, { isDebugEnabled } from "./loggers.js";
 import type { ListHeader, ParserEffects } from "./parserEffects.js";
 

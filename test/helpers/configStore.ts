@@ -1,7 +1,8 @@
 // In-memory config stores for tests. They implement the ConfigStore methods components use, without touching the
 // file system; each method is a vi.fn so tests can assert on reads and writes.
 import { vi, type Mock } from "vitest";
-import type { AvrConfig, AvrZone, ConfigStore, IntegrationConfig } from "../../src/configManager.js";
+import type { ConfigStore } from "../../src/configManager.js";
+import type { AvrConfig, AvrZone, IntegrationConfig } from "../../src/configConstants.js";
 
 export type MemoryConfigStore = {
   [K in "get" | "load" | "save" | "addAvr" | "patchAvr" | "clear"]: Mock<ConfigStore[K]>;
@@ -15,6 +16,7 @@ export function memoryConfigStore(initial: IntegrationConfig = {}): MemoryConfig
     load: vi.fn(() => config),
     save: vi.fn((patch: Partial<IntegrationConfig>) => {
       config = { ...config, ...patch };
+      return true;
     }),
     addAvr: vi.fn((avr: Partial<AvrConfig>) => {
       const avrs = (config.avrs ?? []).filter((existing) => !(existing.ip === avr.ip && existing.zone === avr.zone));

@@ -1,4 +1,5 @@
-import { physicalAvrIdFromEntityId, type ConfigSource, type ConfigStore } from "./configManager.js";
+import { type ConfigSource, type ConfigStore } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { normalizeLearnedListeningModes, type LearnedListeningMode, type ListeningModeContext } from "./configConstants.js";
 import { DISCOVERED_LISTENING_MODE } from "./listeningModePreferences.js";
 

@@ -1,7 +1,8 @@
 /*jslint node:true nomen:true*/
 "use strict";
 import * as uc from "@unfoldedcircle/integration-api";
-import { parseBoolean, LogLevel, type ConfigStore } from "./configManager.js";
+import { type ConfigStore } from "./configManager.js";
+import { parseBoolean, LogLevel } from "./configConstants.js";
 import log from "./loggers.js";
 import { ManualConfigParser, type ManualConfigInput } from "./manualConfigParser.js";
 import { SetupFormBuilder } from "./setupFormBuilder.js";
@@ -133,7 +134,9 @@ export default class SetupHandler {
     if (this.setupPage.kind !== "idle" && this.hasManualConfigFields(input)) {
       this.pendingManualConfig = { ...this.pendingManualConfig, ...input };
       if (Object.prototype.hasOwnProperty.call(input, "volumeScale") && this.pendingManualConfig.volumeScale !== undefined) {
-        const previous = this.configStore.load().avrs?.[0]?.volumeScale;
+        // Compare with the AVR being configured, not the first one configured.
+        const avrs = this.configStore.load().avrs ?? [];
+        const previous = (avrs.find((avr) => `${avr.model} ${avr.ip}` === this.selectedPhysicalAvr) ?? avrs[0])?.volumeScale;
         if (previous !== undefined && String(input.volumeScale) !== String(previous)) this.pendingManualConfig.volumeScaleDiscovered = false;
       }
       const parsed = this.configParser.parse(this.pendingManualConfig, this.configStore.get().logLevel ?? "warn");

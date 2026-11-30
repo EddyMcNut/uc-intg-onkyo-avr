@@ -1,3 +1,4 @@
+import { isTuneInPresetCommand } from "../src/eiscpCommandWorkflow.js";
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { testConfigStore } from "./helpers/configStore.js";
@@ -372,12 +373,9 @@ describe("command else-path coverage", () => {
   });
 });
 
-describe("isTIPCommand edge cases", () => {
-  it("returns false for TIP without hex suffix", async () => {
-    const mod = await import("../src/eiscp.js");
-    const { EiscpDriver } = mod as any;
-    const driver = new EiscpDriver({ host: "1.2.3.4" }, testAvrContexts, testConfigStore);
-    expect(driver.isTIPCommand("TIP")).toBe(false);
+describe("isTuneInPresetCommand edge cases", () => {
+  it("returns false for TIP without hex suffix", () => {
+    expect(isTuneInPresetCommand("TIP")).toBe(false);
   });
 });
 

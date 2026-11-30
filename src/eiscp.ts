@@ -5,21 +5,19 @@ import log from "./loggers.js";
 
 import EventEmitter from "events";
 import { eiscpMappings } from "./eiscp-mappings.js";
-import { DEFAULT_QUEUE_THRESHOLD, buildEntityId } from "./configManager.js";
+import { DEFAULT_QUEUE_THRESHOLD, buildEntityId } from "./configConstants.js";
 import { delay } from "./utils.js";
-import { IscpCommandParser, type CommandResult } from "./eiscp-command-parser.js";
+import { IscpCommandParser } from "./eiscp-command-parser.js";
 import { createDefaultParserEffects } from "./parserEffects.js";
 import { resolveIscpCommand } from "./iscpCommandResolver.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { createEiscpPacket, extractIscpMessage, extractAllIscpMessages } from "./eiscp-packet.js";
 import { ListRequestTracker } from "./listRequestTracker.js";
 import { buildMultiZoneVolumeCommands, buildMultiZoneMuteCommands } from "./eiscp-multi-zone.js";
-import { WAIT_FOR_CONNECT_TIMEOUT, CONNECTION_TIMEOUT } from "./constants.js";
+import { WAIT_FOR_CONNECT_TIMEOUT, CONNECTION_TIMEOUT, REPLY_TIMEOUT } from "./constants.js";
 import type { AvrStateReader } from "./eiscp-command-parser.js";
-import { EiscpCommandWorkflow, extractNetworkServiceCode, isTuneInPresetCommand } from "./eiscpCommandWorkflow.js";
+import { EiscpCommandWorkflow } from "./eiscpCommandWorkflow.js";
 import type { EiscpConfig } from "./eiscpTypes.js";
-
-export type { EiscpConfig } from "./eiscpTypes.js";
 
 const NOOP_STATE_READER: AvrStateReader = {
   getSource: () => "unknown",
@@ -32,12 +30,10 @@ const logSource = "eISCP:";
 const IGNORED_COMMANDS = new Set(["NMS", "NPB", "NJA", "EDV", "NFI", "NDN", "NTR", "NDS", "NLU"]); // Commands to ignore from AVR (NMS=menu, NPB=playback info, NLU=list URL info)
 const THROTTLED_COMMANDS = new Set(["IFA", "IFV", "FLD"]); // Commands to send to incoming queue for throttling
 const FLD_VOLUME_HEX_PREFIX = "566F6C756D65"; // "Volume" in hex - skip these FLD messages
-
-// Re-export zone prefix lookup for backward compatibility — canonical definition is in zoneMappings.ts
-export { getZonePrefix, ZONE_COMMAND_MAP, ZONE_VOLUME_PREFIX, ZONE_VOLUME_UP_DOWN, ZONE_MUTE } from "./zoneMappings.js";
-
-// Result from parsing an ISCP command — re-exported from eiscp-command-parser.ts
-export type { CommandResult };
+// Largest ISCP frame accepted. The largest real messages are the NRI info document (~10–20 KB) and album-art chunks;
+// a header claiming more is garbage (or a different protocol on the port), and waiting for that many bytes would only
+// grow the receive buffer.
+const MAX_ISCP_FRAME_SIZE = 1024 * 1024;
 
 // Data payload emitted on 'data' event
 interface DataPayload {
@@ -91,8 +87,15 @@ export class EiscpDriver extends EventEmitter {
   private lastSendTime = 0;
   private receiveQueue: Promise<void> = Promise.resolve();
   private readonly pendingIncoming = new Map<string, DataPayload>();
+  // Values waiting in the send queue for rawLatest(), per ISCP command (e.g. "MVL").
+  private readonly latestPending = new Map<string, string>();
   private incomingDrainScheduled = false;
   private tcpBuffer: Buffer = Buffer.alloc(0);
+  // Whether the AVR still answers (see REPLY_TIMEOUT): how many data events it sent so far, the pending check after a
+  // command, and whether that check already sent its power query.
+  private receivedCount = 0;
+  private replyCheckTimer: NodeJS.Timeout | null = null;
+  private replyCheckQueried = false;
   // Drops list pages that arrive after a navigation (see listRequestTracker.ts).
   private readonly listRequests = new ListRequestTracker();
   private readonly commandParser: IscpCommandParser;
@@ -109,15 +112,14 @@ export class EiscpDriver extends EventEmitter {
       host: config?.host,
       port: config?.port ?? 60128,
       model: config?.model,
-      reconnect: config?.reconnect ?? false,
-      reconnectSleep: config?.reconnectSleep ?? 5,
       sendDelay: config?.sendDelay ?? DEFAULT_QUEUE_THRESHOLD,
       receiveDelay: config?.receiveDelay ?? DEFAULT_QUEUE_THRESHOLD,
       netMenuDelay: config?.netMenuDelay ?? 2500,
       tuneinPresetPosition: config?.tuneinPresetPosition ?? 1,
       configuredZones: config?.configuredZones,
       idInputSources: config?.idInputSources,
-      networkNavigationMode: config?.networkNavigationMode
+      networkNavigationMode: config?.networkNavigationMode,
+      replyTimeoutMs: config?.replyTimeoutMs ?? REPLY_TIMEOUT
     };
     this.commandParser = new IscpCommandParser((zone) => buildEntityId(this.config.model!, this.config.host!, zone), this.stateReader, createDefaultParserEffects(this.avrContexts), this.avrContexts);
     this.commandWorkflow = new EiscpCommandWorkflow({
@@ -268,7 +270,7 @@ export class EiscpDriver extends EventEmitter {
         this.eiscp?.destroy();
       })
       .on("connect", () => {
-        this.eiscp?.setTimeout(0); // no inactivity timeout on a live connection
+        this.eiscp?.setTimeout(0); // no inactivity timeout on a live connection; replies are checked after commands
         this.tcpBuffer = Buffer.alloc(0); // Clear any stale bytes from a previous connection.
         this.listRequests.reset();
         this.isConnected = true;
@@ -277,6 +279,7 @@ export class EiscpDriver extends EventEmitter {
       .on("close", () => {
         const intentionalDisconnect = this.disconnectRequested;
         this.disconnectRequested = false;
+        this.stopReplyCheck();
         this.tcpBuffer = Buffer.alloc(0);
         const wasConnected = this.isConnected;
         this.isConnected = false;
@@ -288,10 +291,6 @@ export class EiscpDriver extends EventEmitter {
           // AVR reboot, or the AVR closing it because another client connected (setup's input-source probe).
           if (!intentionalDisconnect) this.emit("connectionLost");
         }
-        if (!intentionalDisconnect && this.config.reconnect) {
-          log.info("%s Scheduling reconnection in %ds", logSource, this.config.reconnectSleep);
-          setTimeout(() => this.connect(), this.config.reconnectSleep! * 1000);
-        }
       })
       .on("error", (err) => {
         log.error("%s Socket error for %s at %s:%d - %s", logSource, this.config.model, this.config.host, this.config.port || 60128, err.message);
@@ -299,6 +298,8 @@ export class EiscpDriver extends EventEmitter {
         this.eiscp?.destroy();
       })
       .on("data", (data: Buffer) => {
+        this.receivedCount++;
+        this.stopReplyCheck();
         // Accumulate into a stream buffer — ISCP frames can be split across TCP segments.
         this.tcpBuffer = Buffer.concat([this.tcpBuffer, data]);
 
@@ -313,7 +314,7 @@ export class EiscpDriver extends EventEmitter {
 
           const headerSize = this.tcpBuffer.readUInt32BE(offset + 4);
           const dataSize = this.tcpBuffer.readUInt32BE(offset + 8);
-          if (headerSize < 16 || dataSize < 4) {
+          if (headerSize < 16 || dataSize < 4 || headerSize + dataSize > MAX_ISCP_FRAME_SIZE) {
             offset++;
             continue;
           }
@@ -374,12 +375,43 @@ export class EiscpDriver extends EventEmitter {
         }
 
         // Keep any unconsumed bytes for the next data event.
-        this.tcpBuffer = offset > 0 ? this.tcpBuffer.slice(offset) : this.tcpBuffer;
+        this.tcpBuffer = offset > 0 ? this.tcpBuffer.subarray(offset) : this.tcpBuffer;
       });
     return { model: this.config.model!, host: this.config.host!, port: this.config.port! };
   }
 
+  // After a command: expect the AVR to send something within REPLY_TIMEOUT. Nothing at all → one power query; nothing
+  // to that either → the connection is closed, which reports it lost and starts the normal reconnect. Any data from the
+  // AVR ends the check. A check already running covers further commands.
+  private startReplyCheck(socket: net.Socket): void {
+    if (this.replyCheckTimer) return;
+    const seen = this.receivedCount;
+    const timeoutMs = this.config.replyTimeoutMs ?? REPLY_TIMEOUT;
+    this.replyCheckTimer = setTimeout(() => {
+      this.replyCheckTimer = null;
+      if (this.eiscp !== socket || !this.isConnected || this.receivedCount !== seen) return;
+      if (!this.replyCheckQueried) {
+        log.debug("%s No reply from %s at %s within %dms after a command, asking its power state", logSource, this.config.model, this.config.host, timeoutMs);
+        this.replyCheckQueried = true;
+        this.raw("PWRQSTN").catch(() => {}); // its send starts the next check
+        return;
+      }
+      log.warn("%s No reply from %s at %s to a command nor to a power query, closing the connection", logSource, this.config.model, this.config.host);
+      this.replyCheckQueried = false;
+      // Destroying the socket ends in its close event, which reports the connection as lost.
+      socket.destroy();
+    }, timeoutMs);
+    this.replyCheckTimer.unref();
+  }
+
+  private stopReplyCheck(): void {
+    if (this.replyCheckTimer) clearTimeout(this.replyCheckTimer);
+    this.replyCheckTimer = null;
+    this.replyCheckQueried = false;
+  }
+
   disconnect() {
+    this.stopReplyCheck();
     const socket = this.eiscp;
     this.disconnectRequested = Boolean(socket);
     this.isConnected = false;
@@ -389,19 +421,22 @@ export class EiscpDriver extends EventEmitter {
     }
   }
 
-  // Enqueue a command to be sent with proper delay between commands
-  private enqueueSend(data: string | string[]): Promise<void> {
+  // Enqueue a command to be sent with proper delay between commands. A function is called when the command's turn
+  // comes, so the value can still change while it waits (see rawLatest).
+  private enqueueSend(data: string | string[] | (() => string)): Promise<void> {
     const prevQueue = this.sendQueue;
     this.pendingSendCount++;
-    for (const cmd of typeof data === "string" ? [data] : data) this.listRequests.noteQueued(cmd.replace(/^![0-9a-zA-Z]/, ""));
+    if (typeof data !== "function") for (const cmd of typeof data === "string" ? [data] : data) this.listRequests.noteQueued(cmd.replace(/^![0-9a-zA-Z]/, ""));
     const task = (async () => {
       try {
         await prevQueue;
+        const commands = typeof data === "function" ? [data()] : typeof data === "string" ? [data] : data;
         if (this.isConnected && this.eiscp) {
-          for (const cmd of typeof data === "string" ? [data] : data) {
+          for (const cmd of commands) {
             this.eiscp.write(createEiscpPacket(cmd));
           }
           this.lastSendTime = Date.now();
+          this.startReplyCheck(this.eiscp);
           await delay(this.config.sendDelay! ?? DEFAULT_QUEUE_THRESHOLD);
         } else {
           throw new Error("Send command while not connected");
@@ -476,6 +511,27 @@ export class EiscpDriver extends EventEmitter {
     return true;
   }
 
+  // Send a command of which only the latest value matters, such as an absolute volume from a slider: while one is
+  // waiting in the send queue, a newer value replaces it instead of being queued after it or dropped. Dropping (as
+  // rawIfAvailable does) would lose the value the slider was released at; queuing every value would replay the drag.
+  async rawLatest(data: string): Promise<void> {
+    if (!data) {
+      throw new Error("No data provided");
+    }
+    const key = data.slice(0, 3);
+    const waiting = this.latestPending.has(key);
+    this.latestPending.set(key, data);
+    if (waiting) {
+      log.debug("%s Replacing queued %s value with %s", logSource, key, data);
+      return;
+    }
+    await this.enqueueSend(() => {
+      const latest = this.latestPending.get(key) ?? data;
+      this.latestPending.delete(key);
+      return latest;
+    });
+  }
+
   private async sendIscp(iscpCommand: string, zone: string = "main"): Promise<void> {
     // Hot path: most commands are plain ISCP and do not require TIP/NSS special handling.
     if (!iscpCommand.startsWith("TIP") && iscpCommand.indexOf("NSS") === -1 && !iscpCommand.startsWith("NSV")) {
@@ -485,16 +541,6 @@ export class EiscpDriver extends EventEmitter {
 
     // Handle TuneIn preset navigation.
     await this.commandWorkflow.send(iscpCommand, zone);
-  }
-
-  // Backward-compatible accessors retained for integrations and diagnostics that used these
-  // classifiers. The implementation is shared with EiscpCommandWorkflow.
-  isTIPCommand(iscpCommand: string): boolean {
-    return isTuneInPresetCommand(iscpCommand);
-  }
-
-  extractNSSCode(iscpCommand: string): string | undefined {
-    return extractNetworkServiceCode(iscpCommand);
   }
 
   // Send a command to the AVR

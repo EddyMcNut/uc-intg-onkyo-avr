@@ -1,7 +1,7 @@
 // Shared read model for the AVR-reported source list.
 // The input store owns normalized names and IDs; this module adds the NRI readiness contract used
 // by entities that can render AVR-specific source names.
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 

@@ -53,7 +53,7 @@ it("handle returns early when shouldQuery returns false", async () => {
 it("handle returns early when no physical connection found", async () => {
   const subMod = await import("../src/subscriptionHandler.js");
   const SubHandler = subMod.default as any;
-  const cfgMod = await import("../src/configManager.js");
+  const cfgMod = await import("../src/configConstants.js");
   const { buildPhysicalAvrId } = cfgMod as any;
 
   const eid = "sh-noconn-" + Date.now();

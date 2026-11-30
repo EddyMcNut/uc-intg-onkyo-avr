@@ -2,7 +2,8 @@
 import { validateConfigPayload } from "./configValidation.js";
 import { readFileSync, existsSync } from "fs";
 import { resolve } from "path";
-import { IntegrationConfig, type ConfigSource } from "./configManager.js";
+import { type ConfigSource } from "./configManager.js";
+import { IntegrationConfig } from "./configConstants.js";
 import log from "./loggers.js";
 import { readDriverMetadata, type DriverMetadata } from "./driverMetadata.js";
 

@@ -6,8 +6,9 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_ID, TUNEIN_MENU_ROOT_TYPE } from "./mediaBrowser.js";
 import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
 import { listTuneInMenuOptions, getTuneInMenuBrowseState, resetTuneInMenuBrowseState } from "./tuneInMenuStore.js";
-import { AVR_DEFAULTS, findAvrConfig, type ConfigSource } from "./configManager.js";
-import type { AvrStateApi } from "./types.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
+import { AVR_DEFAULTS } from "./configConstants.js";
+import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
 import { MenuBrowseHandlerBase } from "./menuBrowseHandlerBase.js";
 import { delay, toHex } from "./utils.js";
@@ -86,7 +87,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   }
 
   constructor(
-    private readonly avrStateApi: AvrStateApi,
+    private readonly avrStateApi: AvrStateView,
     private readonly avrContexts: AvrContextRegistry,
     private readonly mediaBrowser: MediaBrowser,
     private readonly configSource: ConfigSource

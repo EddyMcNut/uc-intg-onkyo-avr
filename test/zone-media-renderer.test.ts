@@ -19,6 +19,7 @@ function makeMediaStateStoreMock(overrides: Record<string, any> = {}) {
 function makeAvrStateApiMock(overrides: Record<string, any> = {}) {
   return {
     getSource: vi.fn().mockReturnValue("unknown"),
+    getSubSource: vi.fn().mockReturnValue(""),
     getEntitiesByPhysicalAvrAndSource: vi.fn().mockReturnValue([]),
     ...overrides
   };

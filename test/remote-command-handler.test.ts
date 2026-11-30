@@ -21,6 +21,7 @@ function makeMockEiscp(connected = true) {
   eiscp.command = vi.fn().mockResolvedValue(undefined);
   eiscp.raw = vi.fn().mockResolvedValue(undefined);
   eiscp.rawIfAvailable = vi.fn().mockResolvedValue(true);
+  eiscp.rawLatest = vi.fn().mockResolvedValue(undefined);
   return eiscp;
 }
 
@@ -164,7 +165,7 @@ describe("remoteEntityCommandHandler", () => {
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("ignores volume slider when volumeDisplay is relative", async () => {
@@ -545,7 +546,7 @@ describe("remoteEntityCommandHandler", () => {
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("sets volume without doubling when adjustVolumeDispl is false", async () => {
@@ -557,7 +558,7 @@ describe("remoteEntityCommandHandler", () => {
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL32");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL32");
   });
 
   it("defaults adjustVolumeDispl to true when not configured", async () => {
@@ -569,7 +570,7 @@ describe("remoteEntityCommandHandler", () => {
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("defaults volumeDisplay to absolute when not configured", async () => {
@@ -581,7 +582,7 @@ describe("remoteEntityCommandHandler", () => {
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("does nothing for SelectSource without a source", async () => {

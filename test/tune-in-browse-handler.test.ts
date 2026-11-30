@@ -26,9 +26,13 @@ vi.mock("../src/tuneInFilters.js", () => ({
 }));
 
 vi.mock("../src/configManager.js", () => ({
+  findAvrConfig: (config: { get: () => { avrs?: unknown[] } }) => config.get()?.avrs?.[0]
+}));
+
+vi.mock("../src/configConstants.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/configConstants.js")>()),
   AVR_DEFAULTS: { netMenuDelay: 300 },
   buildEntityId: vi.fn(() => "test-avr main"),
-  findAvrConfig: (config: { get: () => { avrs?: unknown[] } }) => config.get()?.avrs?.[0],
   physicalAvrIdFromEntityId: vi.fn(() => "test-avr 1.2.3.4")
 }));
 

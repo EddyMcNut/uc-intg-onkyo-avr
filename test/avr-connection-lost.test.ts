@@ -89,11 +89,11 @@ describe("ConnectionManager reconnects after connectionLost", () => {
     const queryAllZonesState = vi.fn(async () => {});
     const eiscp = new FakeEiscp();
     const availability = vi.fn();
-    const manager = new ConnectionManager(reconnection, queryAllZonesState, testAvrContexts, testConfigStore, (() => eiscp) as any, undefined, availability);
+    const manager = new ConnectionManager(reconnection, queryAllZonesState, testAvrContexts, testConfigStore, { createEiscpDriver: (() => eiscp) as any, onAvailabilityChange: availability });
     const avrConfig = { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" } as any;
     await manager.createAndConnect("TX-RZ50 192.168.2.103", avrConfig, () => ({ setupEiscpListener: vi.fn(), updateConfig: vi.fn() }) as any);
     eiscp.connect.mockClear();
-    return { reconnection, queryAllZonesState, eiscp, availability };
+    return { manager, reconnection, queryAllZonesState, eiscp, availability };
   }
 
   it("schedules a reconnect, reconnects and queries the state again", async () => {
@@ -131,6 +131,36 @@ describe("ConnectionManager reconnects after connectionLost", () => {
 
     eiscp.connected = false;
     eiscp.emit("close");
+
+    expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(false);
+  });
+
+  // The AVR keeps one connection per source address: setup's input-source probe connects from the Remote's address
+  // too, so the AVR drops ours, and our reconnect would drop the probe before it got its answer.
+  it("does not reconnect while setup's input-source probe talks to the AVR, and does once it is done", async () => {
+    vi.useFakeTimers();
+    const { manager, reconnection, eiscp } = await connected(1000);
+    let probeDone: () => void = () => {};
+    const probe = manager.whileReconnectHeld("TX-RZ50 192.168.2.103", () => new Promise<string>((resolve) => (probeDone = () => resolve("inputs"))));
+
+    // The probe connects; the AVR drops our connection.
+    eiscp.connected = false;
+    eiscp.emit("connectionLost");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(false);
+    expect(eiscp.connect).not.toHaveBeenCalled();
+
+    probeDone();
+    await expect(probe).resolves.toBe("inputs");
+    expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(eiscp.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("schedules nothing after the probe when our connection survived it", async () => {
+    const { manager, reconnection } = await connected(1000);
+
+    await manager.whileReconnectHeld("TX-RZ50 192.168.2.103", async () => "inputs");
 
     expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(false);
   });

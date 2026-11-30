@@ -2,8 +2,6 @@ import path from "path";
 import fs from "fs";
 import log, { setLogLevel } from "./loggers.js";
 
-// Re-export everything from configConstants so existing imports via configManager continue to work.
-export * from "./configConstants.js";
 import { AvrZone, AvrConfig, IntegrationConfig, LogLevel, buildEntityId } from "./configConstants.js";
 import { applyAvrDefaults, validateZone } from "./configValidation.js";
 
@@ -24,8 +22,12 @@ export class ConfigStore {
   load(): IntegrationConfig {
     try {
       if (fs.existsSync(this.filePath)) {
-        const raw = fs.readFileSync(this.filePath, "utf-8");
-        this.config = JSON.parse(raw);
+        const parsed = this.readFile();
+        if (parsed === undefined) {
+          this.config = {};
+          return this.config;
+        }
+        this.config = parsed;
         let shouldPersistMigration = false;
 
         // Remove legacy learning-store keys from the abandoned feature/learn experiment.
@@ -88,10 +90,8 @@ export class ConfigStore {
               zone: validateZone(avr.zone)
             })
           );
-          // A config can already carry the current version while still having been written by an
-          // older build that did not know the newer per-AVR fields. Persist the normalized shape,
-          // rather than relying only on setup, so the normalized shape is persisted immediately.
-          // the current runtime defaults.
+          // A config written by an older build can lack newer per-AVR fields: persist the normalized shape now,
+          // rather than only when setup is saved.
           if (JSON.stringify(this.config.avrs) !== configBeforeDefaults) {
             shouldPersistMigration = true;
           }
@@ -114,15 +114,46 @@ export class ConfigStore {
     return this.config;
   }
 
-  save(newConfig: Partial<IntegrationConfig>) {
+  // Merge `newConfig` into the config and write it. Returns false when the file could not be written (the in-memory
+  // config is updated either way).
+  save(newConfig: Partial<IntegrationConfig>): boolean {
     this.config = { ...this.config, ...newConfig };
     // configVersion was an old, redundant field. Versioning belongs to the backup metadata.
     delete (this.config as Record<string, unknown>).configVersion;
     try {
-      fs.writeFileSync(this.filePath, JSON.stringify(this.config, null, 2), "utf-8");
+      this.writeFile(this.config);
+      return true;
     } catch (err) {
       log.error(`${logSource} Failed to save config:`, err);
+      return false;
     }
+  }
+
+  // The parsed config file, or undefined when it cannot be parsed. A file that cannot be parsed (e.g. cut off when the
+  // Remote lost power while it was written by an older version) is moved aside rather than left in place: the next
+  // save would otherwise overwrite what is left of the user's configuration without a trace.
+  private readFile(): IntegrationConfig | undefined {
+    const raw = fs.readFileSync(this.filePath, "utf-8");
+    try {
+      return JSON.parse(raw);
+    } catch (err) {
+      const aside = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      try {
+        fs.renameSync(this.filePath, aside);
+        log.error(`${logSource} Config file cannot be parsed, moved it to ${aside} and starting without configuration:`, err);
+      } catch (renameErr) {
+        log.error(`${logSource} Config file cannot be parsed and could not be moved aside (${renameErr}), starting without configuration:`, err);
+      }
+      return undefined;
+    }
+  }
+
+  // Write the whole file to a temporary file next to it, then rename that over config.json. The rename replaces the
+  // file in one step, so a crash or power loss during the write leaves the previous config.json intact.
+  private writeFile(config: IntegrationConfig): void {
+    const tmp = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2), "utf-8");
+    fs.renameSync(tmp, this.filePath);
   }
 
   addAvr(avr: Partial<AvrConfig>) {
@@ -150,7 +181,7 @@ export class ConfigStore {
     this.save(this.config);
   }
 
-  // Merge a partial update into one configured AVR zone and persist it. Used for values the integration determines itself (e.g. a volume scale resolved from the AVR), so the other settings of that AVR are left untouched. Returns false when the zone is not configured.
+  // Merge a partial update into one configured AVR zone and persist it. Used for values the integration determines itself (e.g. a volume scale resolved from the AVR), so the other settings of that AVR are left untouched. Returns false when the zone is not configured or the file could not be written.
   patchAvr(ip: string, zone: AvrZone, patch: Partial<AvrConfig>): boolean {
     if (!this.config.avrs) {
       return false;
@@ -160,15 +191,14 @@ export class ConfigStore {
       return false;
     }
     this.config.avrs[index] = { ...this.config.avrs[index], ...patch };
-    this.save(this.config);
-    return true;
+    return this.save(this.config);
   }
 
   // Clear all configuration and persist empty config
   clear(): void {
     this.config = {} as IntegrationConfig;
     try {
-      fs.writeFileSync(this.filePath, JSON.stringify(this.config, null, 2), "utf-8");
+      this.writeFile(this.config);
       log.info(`${logSource} Cleared configuration and persisted empty config file: ${this.filePath}`);
     } catch (err) {
       log.error(`${logSource} Failed to clear config:`, err);

@@ -61,6 +61,9 @@ class MockEiscp {
     this.lastRaw = cmd;
     return true;
   }
+  async rawLatest(cmd: string) {
+    this.lastRaw = cmd;
+  }
 }
 
 import * as uc from "@unfoldedcircle/integration-api";

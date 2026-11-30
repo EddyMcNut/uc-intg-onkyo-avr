@@ -4,34 +4,51 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes, SelectCommands } from "@unfoldedcircle/integration-api";
 import { EiscpInstance, IPhysicalConnectionLookup, IAvrInstanceLookup } from "./types.js";
-import { buildPhysicalAvrId } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
 import { ensureEiscpConnected } from "./utils.js";
 import log from "./loggers.js";
 
+// What a select entity handled by SelectEntityHandler is and how its options reach the AVR.
+export interface SelectEntitySpec {
+  // Entity ID suffix to strip when deriving the AVR entry (e.g. "_listening_mode").
+  entitySuffix: string;
+  // EISCP command name to send (e.g. "listening-mode").
+  eiscpCommand: string;
+  // Human-readable label used in log messages (e.g. "Listening Mode").
+  logLabel: string;
+  // Returns the ordered list of valid option strings for the given AVR entry.
+  getOptions: (avrEntry: string) => string[];
+  // Translate a UI option label to the eiscp argument sent to the AVR (default: identity).
+  optionToArg?: (option: string) => string;
+  // Send a selection to the AVR in a way the command table cannot express. Defaults to `eiscp.command()` with the
+  // configured command and `optionToArg`. Sends the option itself; may return the option it resolved to (e.g. a tuner
+  // preset saved without its band) so the select shows one of its own options.
+  sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<string | void>;
+}
+
 export class SelectEntityHandler {
   private readonly logSource: string;
+  private readonly entitySuffix: string;
+  private readonly eiscpCommand: string;
+  private readonly logLabel: string;
+  private readonly getOptions: (avrEntry: string) => string[];
+  private readonly optionToArg: (option: string) => string;
+  private readonly sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<string | void>;
 
   constructor(
     private readonly driver: uc.IntegrationAPI,
     private readonly connectionManager: IPhysicalConnectionLookup,
     private readonly avrInstanceManager: IAvrInstanceLookup,
-    // Entity ID suffix to strip when deriving the AVR entry (e.g. "_listening_mode").
-    private readonly entitySuffix: string,
-    // EISCP command name to send (e.g. "listening-mode").
-    private readonly eiscpCommand: string,
-    // Human-readable label used in log messages (e.g. "Listening Mode").
-    private readonly logLabel: string,
-    // Returns the ordered list of valid option strings for the given AVR entry.
-    private readonly getOptions: (avrEntry: string) => string[],
-    // Optional: translate a UI option label to the eiscp argument sent to the AVR (default: identity).
-    private readonly optionToArg: (option: string) => string = (o) => o,
-    // Optional: send a selection to the AVR in a way the command table cannot express. Defaults to `eiscp.command()` with the configured command and `optionToArg`.
-    // Sends the option itself; may return the option it resolved to (e.g. a tuner preset saved without its band) so
-    // the select shows one of its own options.
-    private readonly sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<string | void>
+    spec: SelectEntitySpec
   ) {
+    this.entitySuffix = spec.entitySuffix;
+    this.eiscpCommand = spec.eiscpCommand;
+    this.logLabel = spec.logLabel;
+    this.getOptions = spec.getOptions;
+    this.optionToArg = spec.optionToArg ?? ((option) => option);
+    this.sendOptionToAvr = spec.sendOptionToAvr;
     // Derive "listeningModeHandler:" / "inputSelectorHandler:" from the suffix.
-    this.logSource = entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
+    this.logSource = spec.entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
   }
 
   public async handle(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
