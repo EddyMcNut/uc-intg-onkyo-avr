@@ -63,6 +63,7 @@ const h = vi.hoisted(() => {
       createInputSelectorSelectEntity: vi.fn(() => ({ id: "is_entity" })),
       createTunerPresetsSelectEntity: vi.fn(() => ({ id: "tuner_presets_entity" })),
       createDiracSelectEntity: vi.fn(() => ({ id: "dirac_entity" })),
+      createNumberEntities: vi.fn(() => [{ id: "number_entity" }]),
       createRemoteEntity: vi.fn(() => ({ id: "remote_entity" })),
       getListeningModeOptions: vi.fn(() => ["option1"]),
       getInputSelectorOptions: vi.fn(() => ["input1"]),
@@ -270,6 +271,11 @@ vi.mock("../src/remoteEntityCommandHandler.js", () => ({
 }));
 vi.mock("../src/subscriptionHandler.js", () => ({
   default: function () {
+    return { handle: vi.fn() };
+  }
+}));
+vi.mock("../src/numberEntities.js", () => ({
+  NumberEntityHandler: function () {
     return { handle: vi.fn() };
   }
 }));

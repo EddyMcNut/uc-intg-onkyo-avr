@@ -26,6 +26,7 @@ import {
   resolveListeningModes
 } from "./listeningModePreferences.js";
 import { displayInputSourceOption } from "./inputSourcePresentation.js";
+import { NUMBER_SUFFIX } from "./sensorSuffixes.js";
 
 const logSource = "commandReceiver:";
 
@@ -465,12 +466,14 @@ export class CommandReceiver {
         [uc.SensorAttributes.State]: uc.SensorStates.On,
         [uc.SensorAttributes.Value]: String(bass)
       });
+      this.updateNumberEntity(entityId, NUMBER_SUFFIX.bass, Number(bass));
     }
     if (treble !== undefined && treble !== null) {
       this.driver.updateEntityAttributes(`${entityId}_treble_sensor`, {
         [uc.SensorAttributes.State]: uc.SensorStates.On,
         [uc.SensorAttributes.Value]: String(treble)
       });
+      this.updateNumberEntity(entityId, NUMBER_SUFFIX.treble, Number(treble));
     }
     log.info("%s [%s] tone-front bass=%s treble=%s", logSource, entityId, bass, treble);
   }
@@ -482,6 +485,14 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : String(level)
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.vocal, level);
+  }
+
+  // The settable number entity of a value the AVR reported (only present with createNumberEntities; the library skips
+  // entities that are not configured).
+  private updateNumberEntity(entityId: string, suffix: string, value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.driver.updateEntityAttributes(`${entityId}${suffix}`, { [uc.NumberAttributes.State]: uc.NumberStates.On, [uc.NumberAttributes.Value]: value });
   }
 
   private async handleCenterLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
@@ -491,6 +502,7 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : `${level.toFixed(1)} dB`
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.center, level);
   }
 
   private async handleSubwooferLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
@@ -500,6 +512,7 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : `${level.toFixed(1)} dB`
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.subwoofer, level);
   }
 
   private readonly eventHandlers: Record<string, (avrUpdates: AvrUpdateEvent, entityId: string, eventZone: string) => Promise<void>> = {

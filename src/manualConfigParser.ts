@@ -40,6 +40,7 @@ export interface ManualConfigInput {
   createTunerPresets?: unknown;
   createRemoteEntity?: unknown;
   createDiracSelectEntity?: unknown;
+  createNumberEntities?: unknown;
   netMenuDelay?: unknown;
   tuneinPresetPosition?: unknown;
   tuneinMenuStyle?: unknown;
@@ -72,6 +73,7 @@ export interface ParsedManualConfig {
   createTunerPresetsValue: TunerPresetMode;
   createRemoteEntityValue: boolean;
   createDiracSelectEntityValue: boolean;
+  createNumberEntitiesValue: boolean;
   netMenuDelayValue: number;
   tuneinPresetPositionValue: number;
   tuneinMenuStyleValue: TuneInMenuStyle;
@@ -106,6 +108,7 @@ export class ManualConfigParser {
       createTunerPresetsValue: parseTunerPresetMode(input.createTunerPresets ?? AVR_DEFAULTS.createTunerPresets),
       createRemoteEntityValue: parseBoolean(input.createRemoteEntity, AVR_DEFAULTS.createRemoteEntity),
       createDiracSelectEntityValue: parseBoolean(input.createDiracSelectEntity, AVR_DEFAULTS.createDiracSelectEntity),
+      createNumberEntitiesValue: parseBoolean(input.createNumberEntities, AVR_DEFAULTS.createNumberEntities),
       netMenuDelayValue: this.parseNetMenuDelay(input.netMenuDelay),
       tuneinPresetPositionValue: this.parseTuneInPresetPosition(input.tuneinPresetPosition),
       tuneinMenuStyleValue: this.parseTuneInMenuStyle(input.tuneinMenuStyle),

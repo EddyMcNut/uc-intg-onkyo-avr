@@ -1,5 +1,6 @@
 import EiscpDriver from "./eiscp.js";
 import log from "./loggers.js";
+import { delay } from "./utils.js";
 
 const logSource = "reconnectionManager:";
 
@@ -60,6 +61,8 @@ export class ReconnectionManager {
   // Remote had asked for the opposite (standby).
   private readonly generations: Map<string, number> = new Map();
   private allGeneration = 0;
+  // The reconnection round running per AVR (see attemptReconnection).
+  private readonly inFlight: Map<string, Promise<ReconnectionResult>> = new Map();
 
   constructor(config: ReconnectionConfig = DEFAULT_RECONNECTION_CONFIG) {
     this.config = config;
@@ -77,8 +80,16 @@ export class ReconnectionManager {
     return Math.min(delay, this.config.maxDelay ?? DEFAULT_MAX_RECONNECTION_DELAY);
   }
 
+  // Whether a reconnection round (attemptReconnection) is running for this AVR right now.
+  isReconnecting(physicalAVR: string): boolean {
+    return this.inFlight.has(physicalAVR);
+  }
+
   // Attempt to reconnect with progressive timeouts. returns Result indicating success and number of attempts made
   // Stops early (unsuccessful) when `isCancelled` turns true between attempts.
+  // One round per AVR at a time: a caller that comes while a round runs gets that round's result instead of starting
+  // its own. Every Remote (re)connect and every subscribed entity asks for a reconnect, and a Remote that reconnects
+  // dozens of times per second would otherwise start a round, with its own sockets, for each of them.
   async attemptReconnection(
     physicalAVR: string,
     eiscp: EiscpDriver,
@@ -86,32 +97,58 @@ export class ReconnectionManager {
     context: string = "reconnection",
     isCancelled: () => boolean = () => false
   ): Promise<ReconnectionResult> {
-    for (let attempt = 0; attempt < this.config.timeouts.length; attempt++) {
+    const running = this.inFlight.get(physicalAVR);
+    if (running) {
+      log.debug("%s [%s] %s: a reconnection is already running, waiting for its result", logSource, physicalAVR, context);
+      return running;
+    }
+    const round = this.runAttempts(physicalAVR, eiscp, connectionInfo, context, isCancelled);
+    this.inFlight.set(physicalAVR, round);
+    try {
+      return await round;
+    } finally {
+      if (this.inFlight.get(physicalAVR) === round) this.inFlight.delete(physicalAVR);
+    }
+  }
+
+  private async runAttempts(physicalAVR: string, eiscp: EiscpDriver, connectionInfo: ConnectionInfo, context: string, isCancelled: () => boolean): Promise<ReconnectionResult> {
+    const attempts = this.config.timeouts.length;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       if (isCancelled()) {
         log.info("%s [%s] %s cancelled", logSource, physicalAVR, context);
         return { success: false, attempts: attempt };
       }
       const timeout = this.config.timeouts[attempt];
+      const startedAt = Date.now();
       try {
-        log.info("%s [%s] %s attempt %d/%d (timeout: %dms)...", logSource, physicalAVR, context, attempt + 1, this.config.timeouts.length, timeout);
+        log.info("%s [%s] %s attempt %d/%d (timeout: %dms)...", logSource, physicalAVR, context, attempt + 1, attempts, timeout);
 
-        await eiscp.connect({
-          model: connectionInfo.model,
-          host: connectionInfo.host,
-          port: connectionInfo.port
-        });
+        await eiscp.connect(
+          {
+            model: connectionInfo.model,
+            host: connectionInfo.host,
+            port: connectionInfo.port
+          },
+          timeout
+        );
 
         await eiscp.waitForConnect(timeout);
 
         log.info("%s [%s] Successfully reconnected to AVR (%s)", logSource, physicalAVR, context);
         return { success: true, attempts: attempt + 1 };
       } catch (err) {
-        log.warn("%s [%s] %s attempt %d/%d failed: %s", logSource, physicalAVR, context, attempt + 1, this.config.timeouts.length, err);
+        log.warn("%s [%s] %s attempt %d/%d failed: %s", logSource, physicalAVR, context, attempt + 1, attempts, err);
+        // A socket still connecting would be reused by the next attempt and close under it.
+        eiscp.abandonConnect();
+        // An unreachable host fails at once ("host down"); without this wait all attempts of a round are over within
+        // milliseconds, and the longer timeouts of the later attempts never give the AVR more time to come back.
+        const remaining = timeout - (Date.now() - startedAt);
+        if (attempt < attempts - 1 && remaining > 0) await delay(remaining);
       }
     }
 
     log.error("%s [%s] Failed to reconnect after all attempts (%s)", logSource, physicalAVR, context);
-    return { success: false, attempts: this.config.timeouts.length };
+    return { success: false, attempts };
   }
 
   // Schedule a reconnection attempt after the configured delay. Clears any existing scheduled attempt for this AVR.

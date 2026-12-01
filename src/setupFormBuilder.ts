@@ -49,7 +49,7 @@ export class SetupFormBuilder {
   }
 
   buildManualConfigPage3(values: ParsedManualConfig): uc.RequestUserInput {
-    const ids = ["createRemoteEntity", "createSensors", "createTunerPresets", "createDiracSelectEntity", "logLevel"];
+    const ids = ["createRemoteEntity", "createSensors", "createTunerPresets", "createDiracSelectEntity", "createNumberEntities", "logLevel"];
     return this.buildManualConfigFormPage(values, "Manual configuration (3/3)", ids);
   }
 
@@ -343,6 +343,22 @@ export class SetupFormBuilder {
           }
         },
         description: { en: "Creates a select entity with fixed options Off, Slot 1, Slot 2, Slot 3 to switch Dirac room correction." }
+      },
+      {
+        id: "createNumberEntities",
+        label: { en: "Create number entities?" },
+        field: {
+          dropdown: {
+            value: String(values.createNumberEntitiesValue),
+            items: [
+              { id: "true", label: { en: "Yes (default)" } },
+              { id: "false", label: { en: "No" } }
+            ]
+          }
+        },
+        description: {
+          en: "Creates settable entities (slider or −/+) for bass, treble, vocal level, and the temporary center and subwoofer levels, next to the existing sensors. Needs Remote firmware 2.13.0 or newer."
+        }
       },
       {
         id: "logLevel",

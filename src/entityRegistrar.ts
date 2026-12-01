@@ -33,6 +33,7 @@ import {
   MUSIC_SERVER_ROOT_TYPE
 } from "./mediaBrowser.js";
 import { createMenuBrowseHandler } from "./menuBrowseHandler.js";
+import { createNumberEntities } from "./numberEntities.js";
 import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { tidalStore } from "./tidalBrowserStore.js";
 import { deezerStore } from "./deezerBrowserStore.js";
@@ -440,6 +441,11 @@ export default class EntityRegistrar {
     } catch {
       return undefined;
     }
+  }
+
+  // Number entities for tone and levels — optional (createNumberEntities config), see numberEntities.ts.
+  createNumberEntities(avrEntry: string, cmdHandler: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): uc.Entity[] {
+    return createNumberEntities(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
   }
 
   // Dirac select entity — optional (createDiracSelectEntity config). Options are fixed, see diracSelect.ts.

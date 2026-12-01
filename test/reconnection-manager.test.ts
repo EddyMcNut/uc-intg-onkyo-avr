@@ -10,7 +10,8 @@ function mockEiscp() {
     get connected() {
       return false;
     },
-    disconnect: vi.fn()
+    disconnect: vi.fn(),
+    abandonConnect: vi.fn()
   };
 }
 
@@ -38,6 +39,7 @@ it("attemptReconnection returns success when connect + waitForConnect succeed on
   expect(result.success).toBe(true);
   expect(result.attempts).toBe(1);
   expect(eiscp.connect).toHaveBeenCalledTimes(1);
+  expect(eiscp.connect).toHaveBeenCalledWith({ model: "M", host: "1.2.3.4", port: 60128 }, 1000);
   expect(eiscp.waitForConnect).toHaveBeenCalledWith(1000);
 });
 
@@ -263,9 +265,12 @@ it("default schedule: first attempt after 3 s, then 30, 60, 120, 240 s and at mo
 
     await vi.advanceTimersByTimeAsync(20 * 60_000);
 
-    // Each scheduled run makes three attempts (timeouts 3 + 5 + 8 s, rejected at once here); keep the first of each.
+    // Each scheduled run makes three attempts (timeouts 3 + 5 + 8 s). They are rejected at once here, as with an
+    // unreachable host, so each attempt still waits out its timeout before the next: 0, 3 and 8 s into the run.
+    expect(attemptsAt.slice(0, 3).map((t) => t - attemptsAt[0])).toEqual([0, 3000, 8000]);
+    // The next run is scheduled when a run is over, 8 s after its first attempt; keep the first attempt of each run.
     const runs = attemptsAt.filter((_, i) => i % 3 === 0);
-    const gaps = runs.map((t, i) => t - (i === 0 ? 0 : runs[i - 1]));
+    const gaps = runs.map((t, i) => t - (i === 0 ? 0 : runs[i - 1] + 8000));
     expect(gaps.slice(0, 7)).toEqual([3000, 30000, 60000, 120000, 240000, 240000, 240000]);
     rm.cancelAllScheduledReconnections();
   } finally {

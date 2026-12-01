@@ -82,6 +82,9 @@ export class EiscpDriver extends EventEmitter {
   private isConnected = false;
   private disconnectRequested = false;
   private connectPromise: Promise<{ model: string; host: string; port: number } | null> | null = null;
+  // Sockets given up while still connecting (see abandonConnect). Their late timeout, error and close events must not
+  // touch the driver's state: by then a newer socket may be connecting or connected.
+  private readonly abandonedSockets = new WeakSet<net.Socket>();
   private sendQueue: Promise<void> = Promise.resolve();
   private pendingSendCount = 0;
   private lastSendTime = 0;
@@ -220,9 +223,11 @@ export class EiscpDriver extends EventEmitter {
     });
   }
 
-  async connect(options?: EiscpConfig): Promise<{ model: string; host: string; port: number } | null> {
+  // `connectTimeoutMs` bounds the TCP connection establishment of a new socket; a reconnect attempt passes its own
+  // timeout, so a longer attempt really gets the longer time.
+  async connect(options?: EiscpConfig, connectTimeoutMs: number = CONNECTION_TIMEOUT): Promise<{ model: string; host: string; port: number } | null> {
     if (this.connectPromise) return this.connectPromise;
-    const attempt = this.connectInternal(options);
+    const attempt = this.connectInternal(options, connectTimeoutMs);
     this.connectPromise = attempt;
     try {
       return await attempt;
@@ -231,7 +236,7 @@ export class EiscpDriver extends EventEmitter {
     }
   }
 
-  private async connectInternal(options?: EiscpConfig): Promise<{ model: string; host: string; port: number } | null> {
+  private async connectInternal(options: EiscpConfig | undefined, connectTimeoutMs: number): Promise<{ model: string; host: string; port: number } | null> {
     this.config = { ...this.config, ...options };
     // Discover host/model if missing
     if (!this.config.host || !this.config.model) {
@@ -263,11 +268,12 @@ export class EiscpDriver extends EventEmitter {
     this.eiscp = socket;
     // Bound connection establishment so failed attempts fail fast instead of hanging on
     // the OS-level TCP timeout. Disabled once the connection is established.
-    this.eiscp.setTimeout(CONNECTION_TIMEOUT);
+    this.eiscp.setTimeout(connectTimeoutMs);
     this.eiscp
       .on("timeout", () => {
+        if (this.abandonedSockets.has(socket)) return;
         this.isConnected = false;
-        this.eiscp?.destroy();
+        socket.destroy();
       })
       .on("connect", () => {
         this.eiscp?.setTimeout(0); // no inactivity timeout on a live connection; replies are checked after commands
@@ -277,6 +283,7 @@ export class EiscpDriver extends EventEmitter {
         this.emit("connect"); // Emit connect event for waitForConnect()
       })
       .on("close", () => {
+        if (this.abandonedSockets.has(socket)) return;
         const intentionalDisconnect = this.disconnectRequested;
         this.disconnectRequested = false;
         this.stopReplyCheck();
@@ -284,7 +291,8 @@ export class EiscpDriver extends EventEmitter {
         const wasConnected = this.isConnected;
         this.isConnected = false;
         if (this.eiscp === socket) this.eiscp = null;
-        this.emit("close");
+        // `wasConnected` tells a dropped connection apart from a connection attempt that failed.
+        this.emit("close", wasConnected);
         if (wasConnected) {
           log.warn("%s Connection closed for %s at %s:%d", logSource, this.config.model, this.config.host, this.config.port || 60128);
           // An established connection that we did not close ourselves: the AVR (or the network) dropped it, e.g. an
@@ -293,9 +301,10 @@ export class EiscpDriver extends EventEmitter {
         }
       })
       .on("error", (err) => {
+        if (this.abandonedSockets.has(socket)) return;
         log.error("%s Socket error for %s at %s:%d - %s", logSource, this.config.model, this.config.host, this.config.port || 60128, err.message);
         this.isConnected = false;
-        this.eiscp?.destroy();
+        socket.destroy();
       })
       .on("data", (data: Buffer) => {
         this.receivedCount++;
@@ -410,6 +419,17 @@ export class EiscpDriver extends EventEmitter {
     this.replyCheckQueried = false;
   }
 
+  // Give up a connection attempt that is still connecting, so the next attempt opens a fresh socket. Otherwise the next
+  // attempt reuses the pending socket (see connectInternal) and fails as soon as that socket's own connect timeout
+  // closes it, without getting its own time. Does nothing once connected.
+  abandonConnect(): void {
+    const socket = this.eiscp;
+    if (!socket || this.isConnected) return;
+    this.abandonedSockets.add(socket);
+    this.eiscp = null;
+    socket.destroy();
+  }
+
   disconnect() {
     this.stopReplyCheck();
     const socket = this.eiscp;
@@ -514,11 +534,12 @@ export class EiscpDriver extends EventEmitter {
   // Send a command of which only the latest value matters, such as an absolute volume from a slider: while one is
   // waiting in the send queue, a newer value replaces it instead of being queued after it or dropped. Dropping (as
   // rawIfAvailable does) would lose the value the slider was released at; queuing every value would replay the drag.
-  async rawLatest(data: string): Promise<void> {
+  // `key` says which values replace each other (default: the ISCP command, e.g. "MVL"); bass and treble are both "TFR"
+  // commands but must not replace each other, so they pass "TFRB" and "TFRT".
+  async rawLatest(data: string, key: string = data.slice(0, 3)): Promise<void> {
     if (!data) {
       throw new Error("No data provided");
     }
-    const key = data.slice(0, 3);
     const waiting = this.latestPending.has(key);
     this.latestPending.set(key, data);
     if (waiting) {

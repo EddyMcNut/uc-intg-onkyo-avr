@@ -11,6 +11,7 @@ function createDependencies() {
     createInputSelectorSelectEntity: vi.fn((id: string) => ({ id: `${id}_input_selector` })),
     createTunerPresetsSelectEntity: vi.fn((id: string) => ({ id: `${id}_tuner_presets` })),
     createDiracSelectEntity: vi.fn((id: string) => ({ id: `${id}_dirac` })),
+    createNumberEntities: vi.fn((id: string) => [{ id: `${id}_bass_number` }]),
     getInputSelectorOptions: vi.fn(() => ["CD"]),
     getListeningModeOptions: vi.fn(() => ["Stereo"]),
     getTunerPresetOptions: vi.fn(() => ["Station"])
@@ -23,6 +24,7 @@ function createDependencies() {
       inputSelectorHandler: { handle: vi.fn() } as never,
       tunerPresetsHandler: { handle: vi.fn() } as never,
       diracHandler: { handle: vi.fn() } as never,
+      numberHandler: { handle: vi.fn() } as never,
       remoteEntityCommandHandler: { handle: vi.fn() } as never,
       sharedCommandHandler: vi.fn(),
       registerEntity: (entity: { id: string }, entityId: string) => registered.push({ entity, entityId }),
@@ -42,7 +44,8 @@ const config = {
   createSensors: false,
   createRemoteEntity: false,
   createTunerPresets: false,
-  createDiracSelectEntity: false
+  createDiracSelectEntity: false,
+  createNumberEntities: false
 } as never;
 
 describe("EntityRegistrationCoordinator", () => {

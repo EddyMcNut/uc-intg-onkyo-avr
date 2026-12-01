@@ -251,6 +251,7 @@ export default class SetupHandler {
       input.albumArtURL ||
       Object.keys(input).some((key) => key.startsWith("lmd_")) ||
       input.createDiracSelectEntity ||
+      input.createNumberEntities ||
       input.volumeScale ||
       input.useAvrReportedInputs !== undefined ||
       input.idInputSources !== undefined ||
@@ -321,6 +322,7 @@ export default class SetupHandler {
         createTunerPresets: currentAvr?.createTunerPresets,
         createRemoteEntity: currentAvr?.createRemoteEntity,
         createDiracSelectEntity: currentAvr?.createDiracSelectEntity,
+        createNumberEntities: currentAvr?.createNumberEntities,
         netMenuDelay: currentAvr?.netMenuDelay,
         networkNavigationMode: currentAvr?.networkNavigationMode,
         tuneinPresetPosition: currentAvr?.tuneinPresetPosition,
@@ -355,6 +357,7 @@ export default class SetupHandler {
       createTunerPresets: parsedConfig.createTunerPresetsValue,
       createRemoteEntity: parsedConfig.createRemoteEntityValue,
       createDiracSelectEntity: parsedConfig.createDiracSelectEntityValue,
+      createNumberEntities: parsedConfig.createNumberEntitiesValue,
       netMenuDelay: parsedConfig.netMenuDelayValue,
       networkNavigationMode: parsedConfig.networkNavigationModeValue,
       tuneinPresetPosition: parsedConfig.tuneinPresetPositionValue,

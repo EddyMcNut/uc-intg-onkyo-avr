@@ -174,6 +174,11 @@ export function validateAvrPayload(avr: unknown): { errors: string[]; normalized
     errors.push("createDiracSelectEntity must be boolean");
   }
 
+  // createNumberEntities
+  if (value.createNumberEntities !== undefined && typeof value.createNumberEntities !== "boolean" && !(typeof value.createNumberEntities === "string")) {
+    errors.push("createNumberEntities must be boolean");
+  }
+
   // netMenuDelay
   const netMenuDelay = parseStrictInteger(value.netMenuDelay);
   if (!isUnset(value.netMenuDelay)) {

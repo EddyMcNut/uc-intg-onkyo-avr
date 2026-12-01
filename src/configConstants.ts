@@ -189,6 +189,7 @@ export const AVR_DEFAULTS = {
   createTunerPresets: "alphabetical",
   createRemoteEntity: true,
   createDiracSelectEntity: true,
+  createNumberEntities: true,
   netMenuDelay: 500,
   tuneinPresetPosition: 1,
   tuneinMenuStyle: "mypresets-alphabetical",
@@ -253,6 +254,7 @@ export interface AvrConfig {
   createTunerPresets?: TunerPresetMode | boolean; // alphabetical (default), preset-order, or none; booleans are legacy values
   createRemoteEntity?: boolean; // true = create a remote entity for this AVR
   createDiracSelectEntity?: boolean; // true (default) = create the Dirac select entity (fixed options)
+  createNumberEntities?: boolean; // true (default) = also create settable number entities for tone and levels
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode
@@ -302,6 +304,7 @@ export interface NormalizedAvrConfig {
   createTunerPresets: TunerPresetMode;
   createRemoteEntity: boolean;
   createDiracSelectEntity: boolean;
+  createNumberEntities: boolean;
   netMenuDelay: number;
   tuneinPresetPosition: number;
   tuneinMenuStyle: TuneInMenuStyle;
@@ -391,6 +394,7 @@ export function normalizeAvrConfig(raw: AvrConfig): NormalizedAvrConfig {
     createTunerPresets: parseTunerPresetMode(raw.createTunerPresets ?? AVR_DEFAULTS.createTunerPresets),
     createRemoteEntity: parseBoolean(raw.createRemoteEntity, AVR_DEFAULTS.createRemoteEntity),
     createDiracSelectEntity: parseBoolean(raw.createDiracSelectEntity, AVR_DEFAULTS.createDiracSelectEntity),
+    createNumberEntities: parseBoolean(raw.createNumberEntities, AVR_DEFAULTS.createNumberEntities),
     netMenuDelay: parseNetMenuDelay(raw.netMenuDelay),
     tuneinPresetPosition: parseTuneInPresetPosition(raw.tuneinPresetPosition),
     tuneinMenuStyle: parseTuneInMenuStyle(raw.tuneinMenuStyle ?? AVR_DEFAULTS.tuneinMenuStyle),

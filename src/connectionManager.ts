@@ -31,6 +31,8 @@ export default class ConnectionManager {
   private readonly onAvailabilityChange?: AvailabilityChangeFn;
   // AVRs whose reconnect waits until another client is done with them (see whileReconnectHeld).
   private readonly reconnectHeld = new Set<string>();
+  // AVRs whose entities were reported unavailable and not reported available again since.
+  private readonly unavailable = new Set<string>();
 
   constructor(
     reconnectionManager: ReconnectionManager,
@@ -103,7 +105,13 @@ export default class ConnectionManager {
       log.error(`${logSource} [${physicalAVR}] EiscpDriver error:`, err);
     });
 
+    // Every failed reconnect attempt closes its socket as well; only the first close of an outage is news. Repeating it
+    // logged the loss again and sent every entity of the AVR to the Remote as unavailable again, three times per round.
     eiscpInstance.on("close", () => {
+      // A removed connection's socket may still close after it was removed (or replaced by a new one for the same AVR).
+      if (this.physicalConnections.get(physicalAVR) !== physicalConnection) return;
+      if (this.unavailable.has(physicalAVR)) return;
+      this.unavailable.add(physicalAVR);
       log.warn(`${logSource} [${physicalAVR}] Connection to AVR lost`);
       this.onAvailabilityChange?.(physicalAVR, false);
     });
@@ -119,6 +127,7 @@ export default class ConnectionManager {
     });
 
     eiscpInstance.on("connect", () => {
+      this.unavailable.delete(physicalAVR);
       this.onAvailabilityChange?.(physicalAVR, true);
     });
 
@@ -151,7 +160,12 @@ export default class ConnectionManager {
     );
   }
 
-  async attemptReconnection(physicalAVR: string): Promise<{ success: boolean }> {
+  // Whether a reconnect for this AVR is running now or waits for its timer.
+  isReconnectPending(physicalAVR: string): { running: boolean; scheduled: boolean } {
+    return { running: this.reconnectionManager.isReconnecting(physicalAVR), scheduled: this.reconnectionManager.hasScheduledReconnection(physicalAVR) };
+  }
+
+  async attemptReconnection(physicalAVR: string, context: string = "Reconnection"): Promise<{ success: boolean }> {
     const conn = this.physicalConnections.get(physicalAVR);
     if (!conn) {
       return { success: false };
@@ -159,7 +173,7 @@ export default class ConnectionManager {
     const avr = conn.avrConfig;
     if (!avr) return { success: false };
     try {
-      const result = await this.reconnectionManager.attemptReconnection(physicalAVR, conn.eiscp, { model: avr.model, host: avr.ip, port: avr.port }, "Reconnection");
+      const result = await this.reconnectionManager.attemptReconnection(physicalAVR, conn.eiscp, { model: avr.model, host: avr.ip, port: avr.port }, context);
       if (result.success) {
         this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
       }
@@ -226,6 +240,7 @@ export default class ConnectionManager {
     connection?.commandReceiver.cleanup();
     connection?.eiscp.disconnect();
     this.physicalConnections.delete(physicalAvr);
+    this.unavailable.delete(physicalAvr);
     log.info(`${logSource} [${physicalAvr}] Removed AVR connection`);
   }
 }

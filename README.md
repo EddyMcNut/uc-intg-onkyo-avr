@@ -75,11 +75,13 @@ Example activities:
 
 [Slider](./docs/volume.md#slider)
 
-## Sensor, Select and Remote entities
+## Sensor, Select, Number and Remote entities
 
 [Sensors](./docs/sensor.md)
 
 [Selects](./docs/select.md)
+
+[Numbers](./docs/number.md)
 
 [Remote](./docs/remote.md)
 

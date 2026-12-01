@@ -5,6 +5,7 @@ import EntityRegistrar from "./entityRegistrar.js";
 import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import { isTunerPresetModeEnabled } from "./configConstants.js";
+import type { NumberEntityHandler } from "./numberEntities.js";
 
 export interface EntityRegistration {
   enabled: (config: AvrConfig) => boolean;
@@ -19,6 +20,7 @@ export interface EntityRegistrationCoordinatorDependencies {
   inputSelectorHandler: SelectEntityHandler;
   tunerPresetsHandler: SelectEntityHandler;
   diracHandler: SelectEntityHandler;
+  numberHandler: NumberEntityHandler;
   remoteEntityCommandHandler: remoteEntityCommandHandler;
   sharedCommandHandler: (entity: uc.Entity, command: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
   registerEntity: (entity: uc.Entity, entityId: string) => void;
@@ -87,6 +89,11 @@ export class EntityRegistrationCoordinator {
         enabled: (c) => c.createDiracSelectEntity !== false,
         create: () => d.entityRegistrar.createDiracSelectEntity(entityId, d.diracHandler?.handle.bind(d.diracHandler) ?? (async () => uc.StatusCodes.Ok)),
         disabledMessage: `[${entityId}] Dirac select entity disabled by user preference`
+      },
+      {
+        // Extra entities next to the sensors; the eISCP commands they send are the main zone's.
+        enabled: (c) => c.createNumberEntities !== false && c.zone === "main",
+        create: () => d.entityRegistrar.createNumberEntities(entityId, d.numberHandler?.handle.bind(d.numberHandler) ?? (async () => uc.StatusCodes.Ok))
       }
     ];
   }

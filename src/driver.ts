@@ -20,6 +20,7 @@ import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { DIRAC_OPTION_LABELS, diracOptionToServiceKey } from "./diracSelect.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
+import { NumberEntityHandler } from "./numberEntities.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, type AvrStateApi } from "./types.js";
 import { AvrContextRegistry } from "./avrContext.js";
@@ -66,6 +67,7 @@ export default class Driver {
     (physicalAvr) => this.queryAvrInfo(physicalAvr)
   );
   private diracHandler: SelectEntityHandler;
+  private numberHandler: NumberEntityHandler;
   private remoteEntityCommandHandler: remoteEntityCommandHandler;
   private subscriptionHandler: SubscriptionHandler;
   private connectCoordinator: ConnectCoordinator;
@@ -141,6 +143,7 @@ export default class Driver {
       getOptions: () => [...DIRAC_OPTION_LABELS],
       optionToArg: diracOptionToServiceKey
     });
+    this.numberHandler = new NumberEntityHandler(this.connectionManager, this.avrInstances);
     this.remoteEntityCommandHandler = new remoteEntityCommandHandler(this.driver, this.connectionManager, this.avrInstances, this.avrStateApi, this.avrContexts);
     this.subscriptionHandler = new SubscriptionHandler(this.connectionManager, this.avrInstances, this.avrStateQuery);
     this.entityPublisher = new EntityPublisher({
@@ -253,6 +256,7 @@ export default class Driver {
       inputSelectorHandler: this.inputSelectorHandler,
       tunerPresetsHandler: this.tunerPresetsHandler,
       diracHandler: this.diracHandler,
+      numberHandler: this.numberHandler,
       remoteEntityCommandHandler: this.remoteEntityCommandHandler,
       sharedCommandHandler: this.sharedCmdHandler.bind(this),
       registerEntity: (entity, avrEntry) => this.entityPublisher.registerEntity(entity, avrEntry),

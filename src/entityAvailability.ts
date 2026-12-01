@@ -2,7 +2,7 @@
 // inactive (core-api entities README, "States"). Entities that are not configured are skipped by the library
 // (updateEntityAttributes returns false), so this can address every possible entity of a zone.
 import * as uc from "@unfoldedcircle/integration-api";
-import { SENSOR_SUFFIXES, SELECT_SUFFIXES, REMOTE_SUFFIX } from "./sensorSuffixes.js";
+import { SENSOR_SUFFIXES, SELECT_SUFFIXES, REMOTE_SUFFIX, NUMBER_SUFFIXES } from "./sensorSuffixes.js";
 import type { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
 
@@ -27,6 +27,9 @@ export function setZoneEntitiesAvailability(driver: uc.IntegrationAPI, zoneEntit
     }
     for (const suffix of Object.values(SELECT_SUFFIXES)) {
       driver.updateEntityAttributes(`${zoneEntityId}${suffix}`, { [uc.SelectAttributes.State]: available ? uc.SelectStates.On : uc.SelectStates.Unavailable });
+    }
+    for (const suffix of NUMBER_SUFFIXES) {
+      driver.updateEntityAttributes(`${zoneEntityId}${suffix}`, { [uc.NumberAttributes.State]: available ? uc.NumberStates.On : uc.NumberStates.Unavailable });
     }
   }
 }

@@ -3,7 +3,6 @@ import ConnectionManager from "./connectionManager.js";
 import type { AvrStateQueryService } from "./avrStateQuery.js";
 import { buildPhysicalAvrId } from "./configConstants.js";
 import { baseEntityIdOf } from "./sensorSuffixes.js";
-import { CONNECTION_TIMEOUT } from "./constants.js";
 import log from "./loggers.js";
 
 const logSource = "subscriptionHandler:";
@@ -45,19 +44,24 @@ export default class SubscriptionHandler {
       return;
     }
 
-    log.info("%s [%s] Subscribed entity not connected, attempting reconnection...", logSource, entityId);
-    try {
-      await physicalConnection.eiscp.connect({
-        model: instance.config.model,
-        host: instance.config.ip,
-        port: instance.config.port
-      });
-      await physicalConnection.eiscp.waitForConnect(CONNECTION_TIMEOUT);
-      log.info("%s [%s] Reconnected on subscription", logSource, physicalAVR);
+    // The Remote subscribes every entity of a zone, one after the other, and does so again on each reconnect. A
+    // reconnect that already waits for its timer covers all of them: trying again for each entity only adds failed
+    // attempts while the AVR is unreachable. A reconnect that is running is joined (attemptReconnection), not repeated.
+    const pending = this.connectionManager.isReconnectPending(physicalAVR);
+    if (pending.scheduled && !pending.running) {
+      log.debug("%s [%s] Subscribed entity not connected, a reconnect is already scheduled", logSource, entityId);
+      return;
+    }
 
+    log.info("%s [%s] Subscribed entity not connected, attempting reconnection...", logSource, entityId);
+    const result = await this.connectionManager.attemptReconnection(physicalAVR, "Reconnection on subscription");
+    if (result.success) {
+      log.info("%s [%s] Reconnected on subscription", logSource, physicalAVR);
       await this.avrStateQuery.queryAvrState(baseEntityId, physicalConnection.eiscp, instance.config.zone, "after subscription reconnection", instance.config.queueThreshold ?? 0);
-    } catch (err) {
-      log.warn("%s [%s] Failed to reconnect on subscription: %s", logSource, physicalAVR, err);
+      return;
+    }
+    log.warn("%s [%s] Failed to reconnect on subscription", logSource, physicalAVR);
+    if (!this.connectionManager.isReconnectPending(physicalAVR).scheduled) {
       this.connectionManager.scheduleReconnect(physicalAVR, physicalConnection, instance.config);
     }
   }

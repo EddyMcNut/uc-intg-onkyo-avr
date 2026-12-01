@@ -76,6 +76,7 @@ class FakeEiscp extends EventEmitter {
   });
   waitForConnect = vi.fn(async () => {});
   disconnect = vi.fn();
+  abandonConnect = vi.fn();
   updateConfig = vi.fn();
 }
 
@@ -108,7 +109,7 @@ describe("ConnectionManager reconnects after connectionLost", () => {
     expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(true);
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(eiscp.connect).toHaveBeenCalledWith({ model: "TX-RZ50", host: "192.168.2.103", port: 60128 });
+    expect(eiscp.connect).toHaveBeenCalledWith({ model: "TX-RZ50", host: "192.168.2.103", port: 60128 }, 100);
     expect(queryAllZonesState).toHaveBeenCalledWith("TX-RZ50 192.168.2.103", eiscp, "after scheduled reconnection");
     expect(reconnection.hasScheduledReconnection("TX-RZ50 192.168.2.103")).toBe(false);
   });

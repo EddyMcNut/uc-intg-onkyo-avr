@@ -93,6 +93,16 @@ it("handle queries AVR state when connected", async () => {
   expect(querySpy).toHaveBeenCalledWith(eid, mockEiscp, "main", "on subscribe", 100);
 });
 
+// A connection manager stand-in for an AVR that is not connected; `reconnect` is what attemptReconnection resolves to.
+function disconnectedManager(mockEiscp: unknown, reconnect: { success: boolean }, pending = { running: false, scheduled: false }) {
+  return {
+    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: {} }),
+    scheduleReconnect: vi.fn(),
+    attemptReconnection: vi.fn().mockResolvedValue(reconnect),
+    isReconnectPending: vi.fn().mockReturnValue(pending)
+  };
+}
+
 it("attempts reconnection when not connected", async () => {
   const subMod = await import("../src/subscriptionHandler.js");
   const SubHandler = subMod.default as any;
@@ -101,20 +111,16 @@ it("attempts reconnection when not connected", async () => {
   const model = "M";
   const ip = "1.2.3.4";
   const mockEiscp = makeMockEiscp(false);
-
-  const connectionManager = {
-    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: {} }),
-    scheduleReconnect: vi.fn()
-  };
+  const connectionManager = disconnectedManager(mockEiscp, { success: true });
   const avrInstances = new Map([[eid, { config: { model, ip, port: 60128, zone: "main", queueThreshold: 50 } }]]);
 
   const handler = new SubHandler(connectionManager, avrInstances, avrStateQueryService);
 
   await handler.handle(eid);
 
-  expect(mockEiscp.connect).toHaveBeenCalledWith({ model, host: ip, port: 60128 });
-  expect(mockEiscp.waitForConnect).toHaveBeenCalled();
+  expect(connectionManager.attemptReconnection).toHaveBeenCalledWith(`${model} ${ip}`, "Reconnection on subscription");
   expect(querySpy).toHaveBeenCalledWith(eid, mockEiscp, "main", "after subscription reconnection", 50);
+  expect(connectionManager.scheduleReconnect).not.toHaveBeenCalled();
 });
 
 it("schedules reconnect when reconnection fails", async () => {
@@ -124,20 +130,9 @@ it("schedules reconnect when reconnection fails", async () => {
   const eid = "sh-fail-" + Date.now();
   const model = "M";
   const ip = "1.2.3.4";
-  const mockEiscp = {
-    get connected() {
-      return false;
-    },
-    connect: vi.fn().mockResolvedValue({ model, host: ip, port: 60128 }),
-    waitForConnect: vi.fn().mockRejectedValue(new Error("timeout")),
-    command: vi.fn()
-  };
+  const mockEiscp = makeMockEiscp(false);
   const physicalAVR = `${model} ${ip}`;
-
-  const connectionManager = {
-    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: {} }),
-    scheduleReconnect: vi.fn()
-  };
+  const connectionManager = disconnectedManager(mockEiscp, { success: false });
   const avrInstances = new Map([[eid, { config: { model, ip, port: 60128, zone: "main" } }]]);
 
   const handler = new SubHandler(connectionManager, avrInstances, avrStateQueryService);
@@ -146,6 +141,37 @@ it("schedules reconnect when reconnection fails", async () => {
 
   expect(connectionManager.scheduleReconnect).toHaveBeenCalledWith(physicalAVR, { eiscp: mockEiscp, commandReceiver: {} }, { model, ip, port: 60128, zone: "main" });
   expect(querySpy).not.toHaveBeenCalled();
+});
+
+it("does not try again when a reconnect already waits for its timer", async () => {
+  const subMod = await import("../src/subscriptionHandler.js");
+  const SubHandler = subMod.default as any;
+
+  const eid = "sh-scheduled-" + Date.now();
+  const connectionManager = disconnectedManager(makeMockEiscp(false), { success: false }, { running: false, scheduled: true });
+  const avrInstances = new Map([[eid, { config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }]]);
+  const handler = new SubHandler(connectionManager, avrInstances, avrStateQueryService);
+
+  await handler.handle(eid);
+
+  expect(connectionManager.attemptReconnection).not.toHaveBeenCalled();
+  expect(connectionManager.scheduleReconnect).not.toHaveBeenCalled();
+});
+
+it("joins a reconnect that is running instead of skipping it, and queries when it succeeds", async () => {
+  const subMod = await import("../src/subscriptionHandler.js");
+  const SubHandler = subMod.default as any;
+
+  const eid = "sh-running-" + Date.now();
+  const mockEiscp = makeMockEiscp(false);
+  const connectionManager = disconnectedManager(mockEiscp, { success: true }, { running: true, scheduled: true });
+  const avrInstances = new Map([[eid, { config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main", queueThreshold: 50 } }]]);
+  const handler = new SubHandler(connectionManager, avrInstances, avrStateQueryService);
+
+  await handler.handle(eid);
+
+  expect(connectionManager.attemptReconnection).toHaveBeenCalledOnce();
+  expect(querySpy).toHaveBeenCalledWith(eid, mockEiscp, "main", "after subscription reconnection", 50);
 });
 
 it.each(["_tuner_presets", "_input_selector", "_remote", "_volume_sensor", "_listening_mode"])("a subscribed sub-entity (%s) finds its zone instance and queries the zone", async (suffix) => {

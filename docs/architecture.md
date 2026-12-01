@@ -182,8 +182,8 @@ The command result means that the command was accepted or queued. The authoritat
 ### Connection / infrastructure layer
 
 - `ConnectCoordinator` — creates physical connections and zone instances.
-- `ConnectionManager` — owns physical AVR connections. Holds the reconnect of an AVR while setup's input-source probe talks to it: the AVR keeps one connection per source address, so reconnecting would drop the probe.
-- `ReconnectionManager` — retry and backoff scheduling.
+- `ConnectionManager` — owns physical AVR connections. Holds the reconnect of an AVR while setup's input-source probe talks to it: the AVR keeps one connection per source address, so reconnecting would drop the probe. Reports an AVR unavailable once per outage, not after every failed attempt.
+- `ReconnectionManager` — retry and backoff scheduling. Runs one reconnection round per AVR at a time (Remote connects and subscriptions during a round share its result); each attempt gets its own timeout and waits it out even when it fails at once (unreachable host).
 - `SetupInputSourceProbe` — temporary setup-time discovery/NRI connection.
 - `EiscpDriver` — TCP/UDP transport, framing, queues, lifecycle events and the reply check after commands.
 
@@ -196,6 +196,7 @@ The command result means that the command was accepted or queued. The authoritat
 - `AvrStateManager` — per-zone state and entity-state projection.
 - `EiscpCommandWorkflow` — TuneIn and network-service multi-command workflows.
 - `PlayMediaCommandHandler` — media-service playback decisions.
+- `NumberEntityHandler` — the optional number entities (tone, vocal, temporary center and subwoofer level): `NUMBER_SETTINGS` in `numberEntities.ts` holds each one's range, step and eISCP encoding; reports reach them through `CommandReceiver`, next to the sensors of the same values.
 
 ### Protocol / pure-function layer
 
