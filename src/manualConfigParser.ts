@@ -1,5 +1,5 @@
 // Focused responsibility: Parse and validate manual configuration input
-import { LogLevel, AVR_DEFAULTS, parseBoolean, parseVolumeScale, type VolumeScale } from "./configConstants.js";
+import { LogLevel, AVR_DEFAULTS, ENTITY_OPTION_KEYS, parseBoolean, parseEntityOptions, parseVolumeScale, type EntityOptionKey, type EntityOptionValues, type VolumeScale } from "./configConstants.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import {
   parseAlbumArtUrl,
@@ -8,18 +8,29 @@ import {
   parseIntegerSetting,
   parseNetworkInputMarker,
   parseNetworkNavigationMode,
-  parseTunerPresetMode,
   parseTuneInMenuStyle,
   parseVolumeDisplay,
   type InputSourceLayout,
   type InputSourceSettings,
   type NetworkInputMarker,
   type NetworkNavigationMode,
-  type TunerPresetMode,
   type TuneInMenuStyle
 } from "./configConstants.js";
 
-export interface ManualConfigInput {
+// The entity options in the parsed form: `createSensors` → `createSensorsValue` (see ENTITY_OPTIONS).
+export type EntityOptionFormValues = { [K in EntityOptionKey as `${K}Value`]: EntityOptionValues[K] };
+
+// The entity options of a parsed form, back under their config keys.
+export function entityOptionsOf(parsed: EntityOptionFormValues): EntityOptionValues {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, parsed[`${key}Value`]])) as EntityOptionValues;
+}
+
+function entityOptionFormValues(input: ManualConfigInput): EntityOptionFormValues {
+  const values = parseEntityOptions(input);
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [`${key}Value`, values[key]])) as EntityOptionFormValues;
+}
+
+export interface ManualConfigInput extends Partial<Record<EntityOptionKey, unknown>> {
   model?: unknown;
   ipAddress?: unknown;
   port?: unknown;
@@ -36,11 +47,6 @@ export interface ManualConfigInput {
   volumeDisplay?: unknown;
   adjustVolumeDispl?: unknown;
   zoneCount?: unknown;
-  createSensors?: unknown;
-  createTunerPresets?: unknown;
-  createRemoteEntity?: unknown;
-  createDiracSelectEntity?: unknown;
-  createNumberEntities?: unknown;
   netMenuDelay?: unknown;
   tuneinPresetPosition?: unknown;
   tuneinMenuStyle?: unknown;
@@ -51,7 +57,7 @@ export interface ManualConfigInput {
   logLevel?: unknown;
 }
 
-export interface ParsedManualConfig {
+export interface ParsedManualConfig extends EntityOptionFormValues {
   modelName: string;
   ipVal: string;
   portNum: number;
@@ -69,11 +75,6 @@ export interface ParsedManualConfig {
   adjustVolumeDisplValue: boolean;
   entityNameStyleValue: "long" | "short";
   zoneCountValue: number;
-  createSensorsValue: boolean;
-  createTunerPresetsValue: TunerPresetMode;
-  createRemoteEntityValue: boolean;
-  createDiracSelectEntityValue: boolean;
-  createNumberEntitiesValue: boolean;
   netMenuDelayValue: number;
   tuneinPresetPositionValue: number;
   tuneinMenuStyleValue: TuneInMenuStyle;
@@ -104,11 +105,7 @@ export class ManualConfigParser {
       volumeDisplayValue: this.parseVolumeDisplay(input.volumeDisplay),
       adjustVolumeDisplValue: parseBoolean(input.adjustVolumeDispl, AVR_DEFAULTS.adjustVolumeDispl),
       entityNameStyleValue: this.parseEntityNameStyle(input.entityNameStyle),
-      createSensorsValue: parseBoolean(input.createSensors, AVR_DEFAULTS.createSensors),
-      createTunerPresetsValue: parseTunerPresetMode(input.createTunerPresets ?? AVR_DEFAULTS.createTunerPresets),
-      createRemoteEntityValue: parseBoolean(input.createRemoteEntity, AVR_DEFAULTS.createRemoteEntity),
-      createDiracSelectEntityValue: parseBoolean(input.createDiracSelectEntity, AVR_DEFAULTS.createDiracSelectEntity),
-      createNumberEntitiesValue: parseBoolean(input.createNumberEntities, AVR_DEFAULTS.createNumberEntities),
+      ...entityOptionFormValues(input),
       netMenuDelayValue: this.parseNetMenuDelay(input.netMenuDelay),
       tuneinPresetPositionValue: this.parseTuneInPresetPosition(input.tuneinPresetPosition),
       tuneinMenuStyleValue: this.parseTuneInMenuStyle(input.tuneinMenuStyle),

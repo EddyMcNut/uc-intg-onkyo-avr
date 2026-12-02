@@ -3,13 +3,16 @@ import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect } from "vitest";
 import type { IntegrationAPI } from "@unfoldedcircle/integration-api";
 import path from "path";
+import fs from "fs";
+import os from "os";
+import { fakeIntegrationApi } from "./helpers/fakeIntegrationApi.js";
 
 // Tests run against compiled dist artifacts
 it("createAvrSpecificConfig coerces types correctly", async () => {
   const mod = await import("../src/driver.js");
   const OnkyoDriver = mod.default as any;
 
-  const drv: any = Object.create(OnkyoDriver.prototype);
+  const drv = new OnkyoDriver(fakeIntegrationApi(fs.mkdtempSync(path.join(os.tmpdir(), "onkyo-coerce-"))));
 
   const avrPayload: any = {
     model: "TX-RZ50",

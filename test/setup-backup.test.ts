@@ -1,10 +1,9 @@
-import { completeDriverShell } from "./helpers/driverShell.js";
+import { fakeIntegrationApi } from "./helpers/fakeIntegrationApi.js";
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import * as uc from "@unfoldedcircle/integration-api";
-import type { IntegrationAPI } from "@unfoldedcircle/integration-api";
 import { ConfigStore, configPathFor } from "../src/configManager.js";
 
 function mkTmpDir(prefix = "onkyo-test-") {
@@ -29,22 +28,9 @@ it("backup flow returns backup_data JSON", async () => {
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    // Create a driver-like object without invoking constructor to avoid starting the API server
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     // Step 1: start reconfigure (manager would do this)
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(true, {}));
@@ -111,22 +97,9 @@ it("restore flow applies provided backup_data", async () => {
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    // Create a driver-like object without invoking constructor to avoid starting the API server
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     // Create a backup payload to restore
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
@@ -159,21 +132,9 @@ it("restore flow defaults missing TuneIn menu setting to mypresets", async () =>
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
     const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
@@ -204,21 +165,9 @@ it("restore flow accepts intg-manager restore_from_backup payload", async () => 
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
     const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
@@ -254,21 +203,9 @@ it("restore flow applies restore_data submitted from the restore form", async ()
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     const driverJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "driver.json"), "utf-8"));
     const targetConfig = { avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", entityNameStyle: "short" }] } as Partial<import("../src/configConstants.js").IntegrationConfig>;
@@ -298,21 +235,9 @@ it("backup flow exits setup when the backup form is submitted", async () => {
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(true, {}));
     expect(startResp).toBeInstanceOf(uc.RequestUserInput);
@@ -339,21 +264,9 @@ it("initial setup manual mode opens configuration form", async () => {
     const driverModule = await import("../src/driver.js");
     const OnkyoDriver = driverModule.default as any;
 
-    interface DriverLike {
-      configStore?: unknown;
-      driver?: Partial<IntegrationAPI>;
-      config?: any;
-      handleConnect?: () => Promise<void>;
-      registerAvailableEntities?: () => Promise<void>;
-      handleDriverSetup?: Function;
-    }
-    const drv = Object.create(OnkyoDriver.prototype) as DriverLike;
-    drv.driver = { addAvailableEntity: () => {}, getConfigDirPath: () => tmp, setDeviceState: async () => {}, getConfiguredEntities: () => ({}) } as unknown as Partial<IntegrationAPI>;
-    drv.config = configStore.load();
-    drv.configStore = configStore;
+    // The real driver on a stand-in Integration API (no server); it does not connect to the AVR after a save.
+    const drv = new OnkyoDriver(fakeIntegrationApi(tmp));
     drv.handleConnect = async () => {};
-    drv.registerAvailableEntities = (OnkyoDriver.prototype as any).registerAvailableEntities.bind(drv);
-    completeDriverShell(drv, OnkyoDriver);
 
     const startResp = await drv.handleDriverSetup?.(new uc.DriverSetupRequest(false, {}));
     expect(startResp).toBeInstanceOf(uc.RequestUserInput);

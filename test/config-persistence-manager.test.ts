@@ -151,6 +151,30 @@ describe("configPersistenceManager", () => {
   });
 
   describe("saveDiscoveredAvr", () => {
+    it("keeps the user's choice to create no sensors", async () => {
+      const added: Record<string, unknown>[] = [];
+      const store = { get: () => ({ avrs: [] }), save: vi.fn(), addAvr: (avr: Record<string, unknown>) => added.push(avr) };
+      const mgr = new ConfigPersistenceManager(onConfigSaved, store);
+      await mgr.saveDiscoveredAvr(
+        { model: "X", host: "1.2.3.4", port: 60128 },
+        {
+          volumeDisplayValue: "absolute",
+          entityNameStyleValue: "short",
+          tuneinMenuStyleValue: "mypresets",
+          listeningModePreferences: {},
+          listeningModeNames: {},
+          useAvrReportedInputsValue: true,
+          createSensorsValue: false,
+          createTunerPresetsValue: "alphabetical",
+          createRemoteEntityValue: true,
+          createDiracSelectEntityValue: true,
+          createNumberEntitiesValue: true,
+          logLevelValue: "info"
+        }
+      );
+      expect(added[0].createSensors).toBe(false);
+    });
+
     it("handles empty listening mode options", async () => {
       const mgr = new ConfigPersistenceManager(onConfigSaved, newStore());
       await mgr.saveDiscoveredAvr(

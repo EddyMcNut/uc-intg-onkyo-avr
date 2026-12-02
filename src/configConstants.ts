@@ -176,6 +176,71 @@ export function resolveVolumeScale(raw: unknown): number {
   return isNaN(parsed) || parsed <= 0 ? VOLUME_SCALE_FALLBACK : parsed;
 }
 
+// The setup options that choose which optional entities are created for an AVR. Each one is described here once:
+// its key (the config key and the setup form field id), default, how it is read from a config file, setup form or
+// backup, and the message for a value that cannot be read. Defaults, types, normalizing, validation and the setup
+// flow all go through this table; the setup form's texts for each option are in setupFormBuilder.ts
+// (ENTITY_OPTION_FIELDS, which the compiler keeps complete). Table order is the order on the setup page.
+interface EntityOptionSpec<T> {
+  default: T;
+  parse: (raw: unknown) => T;
+  // Whether a value from a payload can be read at all; unset (undefined) is always fine.
+  accepts: (raw: unknown) => boolean;
+  error: string;
+}
+
+function booleanOption(key: string, defaultValue: boolean): EntityOptionSpec<boolean> {
+  return {
+    default: defaultValue,
+    parse: (raw) => parseBoolean(raw, defaultValue),
+    accepts: (raw) => typeof raw === "boolean" || typeof raw === "string",
+    error: `${key} must be boolean`
+  };
+}
+
+const TUNER_PRESET_MODE_SPELLINGS = ["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"];
+
+function tunerPresetOption(defaultValue: TunerPresetMode): EntityOptionSpec<TunerPresetMode> {
+  return {
+    default: defaultValue,
+    parse: (raw) => parseTunerPresetMode(raw ?? defaultValue),
+    // Legacy booleans are accepted (true = alphabetical, false = none).
+    accepts: (raw) => typeof raw === "boolean" || TUNER_PRESET_MODE_SPELLINGS.includes(String(raw).toLowerCase()),
+    error: 'createTunerPresets must be "alphabetical", "preset-order", or "none"'
+  };
+}
+
+export const ENTITY_OPTIONS = {
+  createRemoteEntity: booleanOption("createRemoteEntity", true),
+  createSensors: booleanOption("createSensors", true),
+  createTunerPresets: tunerPresetOption("alphabetical"),
+  createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
+  createNumberEntities: booleanOption("createNumberEntities", true)
+};
+
+export type EntityOptionKey = keyof typeof ENTITY_OPTIONS;
+export type EntityOptionValues = { [K in EntityOptionKey]: (typeof ENTITY_OPTIONS)[K]["default"] };
+export const ENTITY_OPTION_KEYS = Object.keys(ENTITY_OPTIONS) as EntityOptionKey[];
+
+function entityOptionDefaults(): EntityOptionValues {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, ENTITY_OPTIONS[key].default])) as EntityOptionValues;
+}
+
+// Every entity option read from untyped input; anything unset or unusable becomes the option's default.
+export function parseEntityOptions(raw: Partial<Record<EntityOptionKey, unknown>>): EntityOptionValues {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, ENTITY_OPTIONS[key].parse(raw[key])])) as EntityOptionValues;
+}
+
+// Messages for entity options in a payload that cannot be read.
+export function entityOptionErrors(raw: Partial<Record<EntityOptionKey, unknown>>): string[] {
+  return ENTITY_OPTION_KEYS.filter((key) => raw[key] !== undefined && !ENTITY_OPTIONS[key].accepts(raw[key])).map((key) => ENTITY_OPTIONS[key].error);
+}
+
+// Just the entity options of a config (unset ones stay unset).
+export function pickEntityOptions(source: Partial<Record<EntityOptionKey, unknown>> | undefined): Partial<Record<EntityOptionKey, unknown>> {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, source?.[key]]));
+}
+
 // Default values for AVR configuration
 export const AVR_DEFAULTS = {
   queueThreshold: DEFAULT_QUEUE_THRESHOLD,
@@ -185,11 +250,7 @@ export const AVR_DEFAULTS = {
   volumeDisplay: "absolute",
   adjustVolumeDispl: true,
   entityNameStyle: "short",
-  createSensors: true,
-  createTunerPresets: "alphabetical",
-  createRemoteEntity: true,
-  createDiracSelectEntity: true,
-  createNumberEntities: true,
+  ...entityOptionDefaults(),
   netMenuDelay: 500,
   tuneinPresetPosition: 1,
   tuneinMenuStyle: "mypresets-alphabetical",
@@ -237,7 +298,10 @@ export type NetworkNavigationMode = "modern" | "legacy";
 export const NETWORK_NAVIGATION_MODES: readonly NetworkNavigationMode[] = ["modern", "legacy"];
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-export interface AvrConfig {
+// The stored form of the entity options: createTunerPresets may still hold a legacy boolean.
+type StoredEntityOptions = Partial<Omit<EntityOptionValues, "createTunerPresets">> & { createTunerPresets?: TunerPresetMode | boolean };
+
+export interface AvrConfig extends StoredEntityOptions {
   model: string;
   ip: string;
   port: number;
@@ -250,11 +314,7 @@ export interface AvrConfig {
   volumeDisplay?: VolumeDisplay; // absolute = 1-100 style, relative = dB style
   adjustVolumeDispl?: boolean; // true = use 0.5 dB steps (×2 / ÷2), false = direct EISCP value
   entityNameStyle?: EntityNameStyle; // long = include host/ip in visible names, short = omit host/ip
-  createSensors?: boolean; // true = create sensor entities for this AVR
-  createTunerPresets?: TunerPresetMode | boolean; // alphabetical (default), preset-order, or none; booleans are legacy values
-  createRemoteEntity?: boolean; // true = create a remote entity for this AVR
-  createDiracSelectEntity?: boolean; // true (default) = create the Dirac select entity (fixed options)
-  createNumberEntities?: boolean; // true (default) = also create settable number entities for tone and levels
+  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createNumberEntities: see ENTITY_OPTIONS
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode
@@ -287,7 +347,7 @@ export interface IntegrationConfig {
 }
 
 // AVR config with all optional fields resolved to defaults. Returned by normalizeAvrConfig.
-export interface NormalizedAvrConfig {
+export interface NormalizedAvrConfig extends EntityOptionValues {
   model: string;
   ip: string;
   port: number;
@@ -300,11 +360,6 @@ export interface NormalizedAvrConfig {
   volumeDisplay: VolumeDisplay;
   adjustVolumeDispl: boolean;
   entityNameStyle: EntityNameStyle;
-  createSensors: boolean;
-  createTunerPresets: TunerPresetMode;
-  createRemoteEntity: boolean;
-  createDiracSelectEntity: boolean;
-  createNumberEntities: boolean;
   netMenuDelay: number;
   tuneinPresetPosition: number;
   tuneinMenuStyle: TuneInMenuStyle;
@@ -390,11 +445,7 @@ export function normalizeAvrConfig(raw: AvrConfig): NormalizedAvrConfig {
     volumeDisplay: parseVolumeDisplay(raw.volumeDisplay),
     adjustVolumeDispl: parseBoolean(raw.adjustVolumeDispl, AVR_DEFAULTS.adjustVolumeDispl),
     entityNameStyle: parseEntityNameStyle(raw.entityNameStyle),
-    createSensors: parseBoolean(raw.createSensors, AVR_DEFAULTS.createSensors),
-    createTunerPresets: parseTunerPresetMode(raw.createTunerPresets ?? AVR_DEFAULTS.createTunerPresets),
-    createRemoteEntity: parseBoolean(raw.createRemoteEntity, AVR_DEFAULTS.createRemoteEntity),
-    createDiracSelectEntity: parseBoolean(raw.createDiracSelectEntity, AVR_DEFAULTS.createDiracSelectEntity),
-    createNumberEntities: parseBoolean(raw.createNumberEntities, AVR_DEFAULTS.createNumberEntities),
+    ...parseEntityOptions(raw),
     netMenuDelay: parseNetMenuDelay(raw.netMenuDelay),
     tuneinPresetPosition: parseTuneInPresetPosition(raw.tuneinPresetPosition),
     tuneinMenuStyle: parseTuneInMenuStyle(raw.tuneinMenuStyle ?? AVR_DEFAULTS.tuneinMenuStyle),

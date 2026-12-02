@@ -78,6 +78,12 @@ but the setup flow applies the same settings to every configured zone belonging 
 AVR. AVR-reported input catalogs and learned listening-mode names are also kept per physical AVR,
 not per zone.
 
+The options that choose which optional entities are created ("Create … entity?" on the last setup page) are
+described once, in `ENTITY_OPTIONS` (`configConstants.ts`): key, default, how a value is read and the message for one
+that cannot be read. Defaults, the config types, normalizing, validation, the setup prefill and both save paths are
+derived from it; the form texts are in `ENTITY_OPTION_FIELDS` (`setupFormBuilder.ts`), which the compiler keeps
+complete. A new entity option is one entry in each, plus its own use.
+
 During initial setup, the integration applies the default preferences. Users can configure them
 afterward through setup. When more than one physical AVR is configured, setup first asks which AVR
 should be reconfigured; zones are not selected separately.

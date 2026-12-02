@@ -6,7 +6,7 @@ import { EMPTY_CONFIG_SOURCE, type ConfigStore } from "./configManager.js";
 import { type AvrConfig, type AvrZone, AVR_DEFAULTS, type IntegrationConfig } from "./configConstants.js";
 import { DISCOVER_LISTENING_MODE, INTEGRATION_PREFERRED_LISTENING_MODE, getKnownListeningModes } from "./listeningModePreferences.js";
 import log, { setLogLevel } from "./loggers.js";
-import { type ParsedManualConfig } from "./manualConfigParser.js";
+import { entityOptionsOf, type ParsedManualConfig } from "./manualConfigParser.js";
 import { getInputSourceAliases, DONT_INCLUDE_INPUT_SOURCE, DISCOVERED_INPUT_SOURCE, getKnownInputSources } from "./inputSourcePreferences.js";
 import type { InputSourceSettings } from "./configConstants.js";
 
@@ -52,10 +52,7 @@ export class ConfigPersistenceManager {
       zone: "main",
       volumeDisplay: parsedConfig.volumeDisplayValue,
       entityNameStyle: parsedConfig.entityNameStyleValue,
-      createRemoteEntity: parsedConfig.createRemoteEntityValue,
-      createTunerPresets: parsedConfig.createTunerPresetsValue,
-      createDiracSelectEntity: parsedConfig.createDiracSelectEntityValue,
-      createNumberEntities: parsedConfig.createNumberEntitiesValue,
+      ...entityOptionsOf(parsedConfig),
       tuneinMenuStyle: parsedConfig.tuneinMenuStyleValue,
       networkNavigationMode: parsedConfig.networkNavigationModeValue,
       useAvrReportedInputs: parsedConfig.useAvrReportedInputsValue,
@@ -91,11 +88,7 @@ export class ConfigPersistenceManager {
       volumeDisplay: parsedConfig.volumeDisplayValue,
       adjustVolumeDispl: parsedConfig.adjustVolumeDisplValue,
       entityNameStyle: parsedConfig.entityNameStyleValue,
-      createSensors: parsedConfig.createSensorsValue,
-      createTunerPresets: parsedConfig.createTunerPresetsValue,
-      createRemoteEntity: parsedConfig.createRemoteEntityValue,
-      createDiracSelectEntity: parsedConfig.createDiracSelectEntityValue,
-      createNumberEntities: parsedConfig.createNumberEntitiesValue,
+      ...entityOptionsOf(parsedConfig),
       netMenuDelay: parsedConfig.netMenuDelayValue,
       networkNavigationMode: parsedConfig.networkNavigationModeValue,
       tuneinPresetPosition: parsedConfig.tuneinPresetPositionValue,

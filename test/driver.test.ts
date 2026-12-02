@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import * as uc from "@unfoldedcircle/integration-api";
 
 const h = vi.hoisted(() => {
   const handlers: Record<string, (...args: any[]) => any> = {};
@@ -126,24 +127,6 @@ const {
   mockSetZoneEntitiesAvailability,
   ctorArgs
 } = h;
-
-vi.mock("@unfoldedcircle/integration-api", () => ({
-  IntegrationAPI: function () {
-    return mockDriver;
-  },
-  Events: {
-    Connect: "connect",
-    EnterStandby: "enter-standby",
-    ExitStandby: "exit-standby",
-    Disconnect: "disconnect",
-    SubscribeEntities: "subscribe-entities",
-    UnsubscribeEntities: "unsubscribe-entities"
-  },
-  DeviceStates: { Connected: "connected", Disconnected: "disconnected" },
-  MediaPlayerAttributes: { SourceList: "sourceList" },
-  StatusCodes: { Ok: 0, NotFound: 1 },
-  SelectAttributes: { Options: "options" }
-}));
 
 vi.mock("node:fs", () => ({
   readFileSync: vi.fn(() => JSON.stringify({ version: "2.0.0" }))
@@ -274,11 +257,6 @@ vi.mock("../src/subscriptionHandler.js", () => ({
     return { handle: vi.fn() };
   }
 }));
-vi.mock("../src/numberEntities.js", () => ({
-  NumberEntityHandler: function () {
-    return { handle: vi.fn() };
-  }
-}));
 vi.mock("../src/connectCoordinator.js", () => ({
   default: function () {
     return mockConnectCoordinator;
@@ -295,9 +273,10 @@ beforeEach(() => {
   for (const list of Object.values(h.ctorArgs)) list.length = 0;
 });
 
+// The driver on the test's Integration API stand-in (the real one would start a server).
 async function createDriver() {
   if (!OnkyoDriver) OnkyoDriver = (await import("../src/driver.js")).default;
-  return new OnkyoDriver();
+  return new OnkyoDriver(mockDriver);
 }
 
 describe("OnkyoDriver", () => {
@@ -365,7 +344,7 @@ describe("OnkyoDriver", () => {
 
       const result = await driver.sharedCmdHandler({ id: "unknown_entity" }, "someCommand");
 
-      expect(result).toBe(1);
+      expect(result).toBe(uc.StatusCodes.NotFound);
       expect(mockLog.error).toHaveBeenCalledWith(expect.stringContaining("No AVR instance found"), expect.any(String), "unknown_entity");
     });
 
@@ -375,12 +354,12 @@ describe("OnkyoDriver", () => {
       const cmdId = "play";
       const params = { key: "value" };
 
-      const cmdReceiver = { commandSender: { sharedCmdHandler: vi.fn(() => 0) } };
+      const cmdReceiver = { commandSender: { sharedCmdHandler: vi.fn(() => uc.StatusCodes.Ok) } };
       driver.avrInstances.set("test_avr", cmdReceiver);
 
       const result = await driver.sharedCmdHandler(entity, cmdId, params);
 
-      expect(result).toBe(0);
+      expect(result).toBe(uc.StatusCodes.Ok);
       expect(cmdReceiver.commandSender.sharedCmdHandler).toHaveBeenCalledWith(entity, cmdId, params);
     });
   });
@@ -389,7 +368,7 @@ describe("OnkyoDriver", () => {
     it("Connect event calls handleConnect", async () => {
       await createDriver();
 
-      await eventHandlers["connect"]();
+      await eventHandlers[uc.Events.Connect]();
 
       expect(mockLog.info).toHaveBeenCalledWith(expect.stringContaining("CONNECT EVENT RECEIVED"));
       expect(mockConnectCoordinator.connect).toHaveBeenCalled();
@@ -398,17 +377,17 @@ describe("OnkyoDriver", () => {
     it("EnterStandby event disconnects AVRs and sets disconnected", async () => {
       await createDriver();
 
-      await eventHandlers["enter-standby"]();
+      await eventHandlers[uc.Events.EnterStandby]();
 
       expect(mockConnectionManager.cancelAllScheduledReconnections).toHaveBeenCalled();
       expect(mockConnectionManager.disconnectAll).toHaveBeenCalled();
-      expect(mockDriver.setDeviceState).toHaveBeenCalledWith("disconnected");
+      expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Disconnected);
     });
 
     it("ExitStandby event calls handleConnect", async () => {
       await createDriver();
 
-      await eventHandlers["exit-standby"]();
+      await eventHandlers[uc.Events.ExitStandby]();
 
       expect(mockConnectCoordinator.connect).toHaveBeenCalled();
     });
@@ -418,9 +397,9 @@ describe("OnkyoDriver", () => {
     it("Disconnect event cleans up reconnection timers", async () => {
       await createDriver();
 
-      await eventHandlers["disconnect"]();
+      await eventHandlers[uc.Events.Disconnect]();
 
-      expect(mockDriver.setDeviceState).toHaveBeenCalledWith("disconnected");
+      expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Disconnected);
     });
 
     it("SubscribeEntities updates source list for known entities", async () => {
@@ -429,9 +408,9 @@ describe("OnkyoDriver", () => {
       const cmdReceiver = { commandSender: { sharedCmdHandler: vi.fn() } };
       driver.avrInstances.set(entityId, cmdReceiver);
 
-      await eventHandlers["subscribe-entities"]([entityId, "unknown_entity"]);
+      await eventHandlers[uc.Events.SubscribeEntities]([entityId, "unknown_entity"]);
 
-      expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(entityId, { sourceList: ["input1"] });
+      expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(entityId, { [uc.MediaPlayerAttributes.SourceList]: ["input1"] });
     });
 
     it("SubscribeEntities pushes the current options to subscribed select entities of a known zone", async () => {
@@ -439,7 +418,7 @@ describe("OnkyoDriver", () => {
       const zone = "TX-RZ50 1.2.3.4 main";
       driver.avrInstances.set(zone, { commandSender: { sharedCmdHandler: vi.fn() } });
 
-      await eventHandlers["subscribe-entities"]([`${zone}_tuner_presets`, `${zone}_input_selector`, `${zone}_volume_sensor`, "other main_tuner_presets"]);
+      await eventHandlers[uc.Events.SubscribeEntities]([`${zone}_tuner_presets`, `${zone}_input_selector`, `${zone}_volume_sensor`, "other main_tuner_presets"]);
 
       expect(mockDriver.updateEntityAttributes).toHaveBeenCalledWith(`${zone}_tuner_presets`, { options: ["R10 80s", "NPO FunX", "STRKSTAD"] });
       expect(mockEntityRegistrar.getTunerPresetOptions).toHaveBeenCalledWith(zone);
@@ -452,7 +431,7 @@ describe("OnkyoDriver", () => {
     it("UnsubscribeEntities logs entity IDs", async () => {
       await createDriver();
 
-      await eventHandlers["unsubscribe-entities"](["entity1", "entity2"]);
+      await eventHandlers[uc.Events.UnsubscribeEntities](["entity1", "entity2"]);
 
       expect(mockLog.info).toHaveBeenCalledWith(expect.stringContaining("Unsubscribed entity"), expect.any(String), "entity1");
     });
@@ -1214,7 +1193,7 @@ describe("OnkyoDriver", () => {
       expect(driver.config).toEqual({});
       expect(driver.avrInstances.size).toBe(0);
       expect(mockConnectionManager.clearAllConnections).toHaveBeenCalled();
-      expect(mockDriver.setDeviceState).toHaveBeenCalledWith("disconnected");
+      expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Disconnected);
     });
 
     it("probes input sources through the setup probe, with the AVR's reconnect held meanwhile", async () => {
@@ -1302,7 +1281,7 @@ describe("OnkyoDriver", () => {
 
       await driver.handleConnect();
 
-      expect(mockDriver.setDeviceState).toHaveBeenCalledWith("connected");
+      expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Connected);
       const [, receiverFactory, senderFactory] = mockConnectCoordinator.connect.mock.calls[0];
       const eiscp = { connected: true };
       const receiver = receiverFactory(config.avrs[0])(eiscp);

@@ -20,6 +20,7 @@ import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { DIRAC_OPTION_LABELS, diracOptionToServiceKey } from "./diracSelect.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
+import { ChangedOnlyIntegrationAPI } from "./changedOnlyIntegrationApi.js";
 import { NumberEntityHandler } from "./numberEntities.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, type AvrStateApi } from "./types.js";
@@ -76,8 +77,10 @@ export default class Driver {
   private readonly avrInfoApplier: AvrInfoApplier;
   private readonly setupInputSourceProbe = new SetupInputSourceProbe();
 
-  constructor() {
-    this.driver = new uc.IntegrationAPI();
+  // `integrationApi`: the Remote's Integration API, sending only changed entity attributes (tests pass a stand-in that
+  // starts no server).
+  constructor(integrationApi: uc.IntegrationAPI = new ChangedOnlyIntegrationAPI()) {
+    this.driver = integrationApi;
     // Initialize driver first so we can determine the correct config directory
     this.driver.init("driver.json", this.handleDriverSetup.bind(this));
 
@@ -226,7 +229,20 @@ export default class Driver {
 
   private registerAvailableEntities(): void {
     log.info("%s Registering available entities from config", logSource);
-    this.entityRegistrationCoordinator.register(this.config.avrs ?? [], (config) => buildEntityId(config.model, config.ip, config.zone), this.createRawSend.bind(this));
+    const registered = new Set(this.entityRegistrationCoordinator.register(this.config.avrs ?? [], (config) => buildEntityId(config.model, config.ip, config.zone), this.createRawSend.bind(this)));
+    // A reconfigure can switch an entity option off (sensors, number entities, ...): drop the entities of each zone
+    // that this config no longer creates, so the Remote stops offering them. Zones and AVRs that are gone are
+    // handled in reconcileConfiguration.
+    const availablePool = this.driver.getAvailableEntities();
+    for (const avr of this.config.avrs ?? []) {
+      const zoneEntityId = buildEntityId(avr.model, avr.ip, avr.zone);
+      for (const id of ALL_SUFFIXES.map((suffix) => `${zoneEntityId}${suffix}`)) {
+        if (!registered.has(id) && availablePool.contains(id)) {
+          availablePool.removeEntity(id);
+          log.info("%s [%s] Entity no longer created by the configuration, removed: %s", logSource, zoneEntityId, id);
+        }
+      }
+    }
   }
 
   // Forget everything of the zones and AVRs that `nextConfig` no longer has: connections, zone instances, available

@@ -5,6 +5,7 @@ import {
   PATTERNS,
   parseTunerPresetMode,
   normalizeAvrConfig,
+  entityOptionErrors,
   type AvrZone,
   type AvrConfig,
   type IntegrationConfig,
@@ -151,33 +152,8 @@ export function validateAvrPayload(avr: unknown): { errors: string[]; normalized
     }
   }
 
-  // createSensors
-  if (value.createSensors !== undefined && typeof value.createSensors !== "boolean" && !(typeof value.createSensors === "string")) {
-    errors.push("createSensors must be boolean");
-  }
-
-  // createTunerPresets
-  if (value.createTunerPresets !== undefined) {
-    const mode = String(value.createTunerPresets).toLowerCase();
-    if (typeof value.createTunerPresets !== "boolean" && !["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"].includes(mode)) {
-      errors.push('createTunerPresets must be "alphabetical", "preset-order", or "none"');
-    }
-  }
-
-  // createRemoteEntity
-  if (value.createRemoteEntity !== undefined && typeof value.createRemoteEntity !== "boolean" && !(typeof value.createRemoteEntity === "string")) {
-    errors.push("createRemoteEntity must be boolean");
-  }
-
-  // createDiracSelectEntity
-  if (value.createDiracSelectEntity !== undefined && typeof value.createDiracSelectEntity !== "boolean" && !(typeof value.createDiracSelectEntity === "string")) {
-    errors.push("createDiracSelectEntity must be boolean");
-  }
-
-  // createNumberEntities
-  if (value.createNumberEntities !== undefined && typeof value.createNumberEntities !== "boolean" && !(typeof value.createNumberEntities === "string")) {
-    errors.push("createNumberEntities must be boolean");
-  }
+  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createNumberEntities
+  errors.push(...entityOptionErrors(value));
 
   // netMenuDelay
   const netMenuDelay = parseStrictInteger(value.netMenuDelay);

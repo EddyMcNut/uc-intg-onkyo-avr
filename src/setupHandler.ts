@@ -2,9 +2,9 @@
 "use strict";
 import * as uc from "@unfoldedcircle/integration-api";
 import { type ConfigStore } from "./configManager.js";
-import { parseBoolean, LogLevel } from "./configConstants.js";
+import { parseBoolean, ENTITY_OPTION_KEYS, pickEntityOptions, LogLevel } from "./configConstants.js";
 import log from "./loggers.js";
-import { ManualConfigParser, type ManualConfigInput } from "./manualConfigParser.js";
+import { ManualConfigParser, entityOptionsOf, type ManualConfigInput } from "./manualConfigParser.js";
 import { SetupFormBuilder } from "./setupFormBuilder.js";
 import { BackupRestoreManager } from "./backupRestoreManager.js";
 import { ConfigPersistenceManager } from "./configPersistenceManager.js";
@@ -250,8 +250,7 @@ export default class SetupHandler {
       input.queueThreshold ||
       input.albumArtURL ||
       Object.keys(input).some((key) => key.startsWith("lmd_")) ||
-      input.createDiracSelectEntity ||
-      input.createNumberEntities ||
+      ENTITY_OPTION_KEYS.some((key) => input[key]) ||
       input.volumeScale ||
       input.useAvrReportedInputs !== undefined ||
       input.idInputSources !== undefined ||
@@ -259,9 +258,6 @@ export default class SetupHandler {
       input.volumeDisplay ||
       input.adjustVolumeDispl ||
       input.zoneCount ||
-      input.createSensors ||
-      input.createTunerPresets ||
-      input.createRemoteEntity ||
       input.netMenuDelay ||
       input.networkNavigationMode ||
       input.tuneinPresetPosition ||
@@ -318,11 +314,7 @@ export default class SetupHandler {
         adjustVolumeDispl: currentAvr?.adjustVolumeDispl,
         entityNameStyle: currentAvr?.entityNameStyle,
         zoneCount: currentAvr && cfg.avrs ? cfg.avrs.filter((a) => a.model === currentAvr.model && a.ip === currentAvr.ip).length : 1,
-        createSensors: currentAvr?.createSensors,
-        createTunerPresets: currentAvr?.createTunerPresets,
-        createRemoteEntity: currentAvr?.createRemoteEntity,
-        createDiracSelectEntity: currentAvr?.createDiracSelectEntity,
-        createNumberEntities: currentAvr?.createNumberEntities,
+        ...pickEntityOptions(currentAvr),
         netMenuDelay: currentAvr?.netMenuDelay,
         networkNavigationMode: currentAvr?.networkNavigationMode,
         tuneinPresetPosition: currentAvr?.tuneinPresetPosition,
@@ -353,11 +345,7 @@ export default class SetupHandler {
       adjustVolumeDispl: parsedConfig.adjustVolumeDisplValue,
       entityNameStyle: parsedConfig.entityNameStyleValue,
       zoneCount: parsedConfig.zoneCountValue,
-      createSensors: parsedConfig.createSensorsValue,
-      createTunerPresets: parsedConfig.createTunerPresetsValue,
-      createRemoteEntity: parsedConfig.createRemoteEntityValue,
-      createDiracSelectEntity: parsedConfig.createDiracSelectEntityValue,
-      createNumberEntities: parsedConfig.createNumberEntitiesValue,
+      ...entityOptionsOf(parsedConfig),
       netMenuDelay: parsedConfig.netMenuDelayValue,
       networkNavigationMode: parsedConfig.networkNavigationModeValue,
       tuneinPresetPosition: parsedConfig.tuneinPresetPositionValue,
