@@ -85,6 +85,7 @@ const COMMAND_DEFS: SimpleCommandDef[] = [
   { command: "auto-power-down", prefix: "AUTO_POWER_DOWN" },
   { command: "av-sync", prefix: "AV_SYNC" },
   { command: "bluetooth-setting", prefix: "BLUETOOTH_SETTING" },
+  { command: "bluetooth-transmitter", prefix: "BLUETOOTH_TX" },
   { command: "center-temporary-level", prefix: "CENTER_TEMP_LEVEL" },
   { command: "cinema-filter", prefix: "CINEMA_FILTER" },
   { command: "dimmer-level", prefix: "DIMMER" },

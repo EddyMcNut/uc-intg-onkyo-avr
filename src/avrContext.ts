@@ -8,6 +8,7 @@ import { TuneInPresetStore } from "./tuneInBrowserStore.js";
 import { createMenuBrowseState, type MenuBrowseOption, type MenuBrowseState } from "./menuBrowseState.js";
 import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { NetPathTracker } from "./netPathTracker.js";
+import { BluetoothTxControl } from "./bluetoothTransmitter.js";
 
 export class AvrContext {
   readonly tunerPresets = new TunerPresetStore();
@@ -25,6 +26,8 @@ export class AvrContext {
   netHeaderCount = 0;
   // Where in each service's menu the AVR is, for the title-path media ids (titlePathIds.ts).
   readonly netPaths = new NetPathTracker();
+  // Changes of the Bluetooth transmitter setting, one at a time (see bluetoothTransmitter.ts).
+  readonly bluetoothTx = new BluetoothTxControl();
 
   constructor(readonly physicalAvrId: string) {}
 

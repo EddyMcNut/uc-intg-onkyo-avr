@@ -162,6 +162,7 @@ describe("registration (opt-in, next to everything that is there already)", () =
       createInputSelectorSelectEntity: vi.fn(id("_input_selector")),
       createTunerPresetsSelectEntity: vi.fn(id("_tuner_presets")),
       createDiracSelectEntity: vi.fn(id("_dirac")),
+      createBluetoothTxSelectEntity: vi.fn(id("_bluetooth_tx")),
       createNumberEntities: vi.fn((zone: string) => NUMBER_SUFFIXES.map((s) => ({ id: `${zone}${s}` }))),
       getInputSelectorOptions: vi.fn(() => []),
       getListeningModeOptions: vi.fn(() => []),
@@ -174,6 +175,7 @@ describe("registration (opt-in, next to everything that is there already)", () =
       inputSelectorHandler: handler,
       tunerPresetsHandler: handler,
       diracHandler: handler,
+      bluetoothTxHandler: handler,
       numberHandler: handler,
       remoteEntityCommandHandler: handler,
       sharedCommandHandler: vi.fn(),
@@ -200,7 +202,7 @@ describe("registration (opt-in, next to everything that is there already)", () =
     );
     return registered;
   }
-  const existing = ["", "_bass_sensor", "_temp_center_sensor", "_remote", "_listening_mode", "_input_selector", "_tuner_presets", "_dirac"].map((s) => `${ZONE}${s}`);
+  const existing = ["", "_bass_sensor", "_temp_center_sensor", "_remote", "_listening_mode", "_input_selector", "_tuner_presets", "_dirac", "_bluetooth_tx"].map((s) => `${ZONE}${s}`);
 
   it("on by default: the number entities are added, every sensor, select and the remote stay", () => {
     expect(register({})).toEqual([...existing, ...NUMBER_SUFFIXES.map((s) => `${ZONE}${s}`)]);

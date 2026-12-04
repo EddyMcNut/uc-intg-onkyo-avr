@@ -32,11 +32,12 @@ import { fileURLToPath } from "node:url";
 import { delay } from "./utils.js";
 import { SetupInputSourceProbe } from "./setupInputSourceProbe.js";
 import { EntityRegistrationCoordinator } from "./entityRegistrationCoordinator.js";
-import { ALL_SUFFIXES } from "./sensorSuffixes.js";
+import { ALL_SUFFIXES, SELECT_SUFFIXES } from "./sensorSuffixes.js";
 import { AvrInfoRefresh } from "./avrInfoRefresh.js";
 import { AvrInfoApplier } from "./avrInfoApplier.js";
 import { EntityPublisher } from "./entityPublisher.js";
 import { createTunerPresetRecall } from "./tunerPresetRecall.js";
+import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, createBluetoothTxSend } from "./bluetoothTransmitter.js";
 
 const logSource = "driver:";
 
@@ -68,6 +69,7 @@ export default class Driver {
     (physicalAvr) => this.queryAvrInfo(physicalAvr)
   );
   private diracHandler: SelectEntityHandler;
+  private bluetoothTxHandler: SelectEntityHandler;
   private numberHandler: NumberEntityHandler;
   private remoteEntityCommandHandler: remoteEntityCommandHandler;
   private subscriptionHandler: SubscriptionHandler;
@@ -145,6 +147,14 @@ export default class Driver {
       logLabel: "Dirac",
       getOptions: () => [...DIRAC_OPTION_LABELS],
       optionToArg: diracOptionToServiceKey
+    });
+    this.bluetoothTxHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
+      entitySuffix: SELECT_SUFFIXES.bluetoothTx,
+      eiscpCommand: BLUETOOTH_TX_COMMAND,
+      logLabel: "Bluetooth transmitter",
+      getOptions: () => Object.values(BLUETOOTH_TX_OPTIONS),
+      sendOptionToAvr: createBluetoothTxSend(this.avrContexts),
+      showOnlyAvrReports: true
     });
     this.numberHandler = new NumberEntityHandler(this.connectionManager, this.avrInstances);
     this.remoteEntityCommandHandler = new remoteEntityCommandHandler(this.driver, this.connectionManager, this.avrInstances, this.avrStateApi, this.avrContexts);
@@ -272,6 +282,7 @@ export default class Driver {
       inputSelectorHandler: this.inputSelectorHandler,
       tunerPresetsHandler: this.tunerPresetsHandler,
       diracHandler: this.diracHandler,
+      bluetoothTxHandler: this.bluetoothTxHandler,
       numberHandler: this.numberHandler,
       remoteEntityCommandHandler: this.remoteEntityCommandHandler,
       sharedCommandHandler: this.sharedCmdHandler.bind(this),

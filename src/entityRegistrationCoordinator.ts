@@ -20,6 +20,7 @@ export interface EntityRegistrationCoordinatorDependencies {
   inputSelectorHandler: SelectEntityHandler;
   tunerPresetsHandler: SelectEntityHandler;
   diracHandler: SelectEntityHandler;
+  bluetoothTxHandler: SelectEntityHandler;
   numberHandler: NumberEntityHandler;
   remoteEntityCommandHandler: remoteEntityCommandHandler;
   sharedCommandHandler: (entity: uc.Entity, command: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
@@ -93,6 +94,11 @@ export class EntityRegistrationCoordinator {
         enabled: (c) => c.createDiracSelectEntity !== false,
         create: () => d.entityRegistrar.createDiracSelectEntity(entityId, d.diracHandler.handle.bind(d.diracHandler)),
         disabledMessage: `[${entityId}] Dirac select entity disabled by user preference`
+      },
+      {
+        // An AVR-wide setting: one select, with the main zone.
+        enabled: (c) => c.createBluetoothTxSelectEntity !== false && c.zone === "main",
+        create: () => d.entityRegistrar.createBluetoothTxSelectEntity(entityId, d.bluetoothTxHandler.handle.bind(d.bluetoothTxHandler))
       },
       {
         // Extra entities next to the sensors; the eISCP commands they send are the main zone's.

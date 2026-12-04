@@ -20,6 +20,7 @@ import { toServiceId } from "./networkServices.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { getMenuBrowseService } from "./menuBrowseServices.js";
 import { DEEZER_SERVICE_ID, MUSIC_SERVER_SERVICE_ID, TIDAL_SERVICE_ID, TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
+import { sendBluetoothTxSimpleCommand } from "./bluetoothTransmitter.js";
 
 const logSource = "commandSender:";
 // Services that are marked active as soon as they are selected, before the AVR confirms the switch.
@@ -99,7 +100,7 @@ export class CommandSender {
         log.debug("%s [%s] ignoring unsupported media-player command '%s'", logSource, entity.id, cmdId);
         return uc.StatusCodes.Ok;
       }
-      return this.handleSimpleCommand(cmdId, zone);
+      return this.handleSimpleCommand(entity.id, cmdId, zone);
     }
 
     return handler(entity, zone, setZonePrefix, params, targetAvr, queueThreshold);
@@ -367,11 +368,13 @@ export class CommandSender {
     ]
   ]);
 
-  private async handleSimpleCommand(cmdId: string, zone: string): Promise<uc.StatusCodes> {
+  private async handleSimpleCommand(entityId: string, cmdId: string, zone: string): Promise<uc.StatusCodes> {
     const commandStr = SIMPLE_COMMANDS_MAP[cmdId];
     if (!commandStr) {
       return uc.StatusCodes.NotImplemented;
     }
+    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entityId, this.eiscp, this.avrContexts);
+    if (bluetoothTx !== undefined) return bluetoothTx;
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s executing simple command '%s' → %s", logSource, cmdId, zonePrefixed);

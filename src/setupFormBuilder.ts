@@ -51,6 +51,15 @@ const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: { id
     ],
     description: "Creates a select entity with fixed options Off, Slot 1, Slot 2, Slot 3 to switch Dirac room correction."
   },
+  createBluetoothTxSelectEntity: {
+    label: "Create Bluetooth transmitter select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description:
+      "Creates a select entity with the options Off, On (Tx) and On (Main + Tx) for the AVR's Bluetooth transmitter. The AVR does not report a change by itself: after a change the select follows once the AVR confirmed it, usually within a second."
+  },
   createNumberEntities: {
     label: "Create number entities?",
     items: [

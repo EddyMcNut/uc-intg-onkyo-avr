@@ -9,6 +9,7 @@ import { browseServiceOfNetCode } from "./browseServiceContract.js";
 import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import log, { isDebugEnabled } from "./loggers.js";
 import type { ListHeader, ParserEffects } from "./parserEffects.js";
+import { BLUETOOTH_TX_COMMAND, parseBluetoothTxReport } from "./bluetoothTransmitter.js";
 
 const COMMANDS = eiscpCommands.commands;
 const VALUE_MAPPINGS = eiscpMappings.value_mappings;
@@ -76,6 +77,8 @@ export class IscpCommandParser {
       TFR: (value, _cmd, result) => this.handleToneFront(value, result),
       CTL: (value, _cmd, result) => this.handleCenterLevel(value, result),
       SWL: (value, _cmd, result) => this.handleSubwooferLevel(value, result),
+      // The setup command sBT(C): handlers are looked up by the upper-cased command.
+      SBT: (value, _cmd, result) => this.handleBluetoothTx(value, result),
       NLT: (value, _cmd, result) => this.handleNLT(value, result),
       NLS: (value, _cmd, result) => this.handleNLS(value, result),
       NRI: (value, _cmd, result) => this.handleNRI(value, result),
@@ -643,6 +646,14 @@ export class IscpCommandParser {
     }
     result.command = "tone-front";
     result.argument = { bass: String(bass), treble: String(treble) };
+    return result;
+  }
+
+  // The Bluetooth settings answer ("CBR001DC000AR000BT001…"): only the transmitter (BT field) is used.
+  private handleBluetoothTx(value: string, result: CommandResult): CommandResult {
+    const setting = parseBluetoothTxReport(value);
+    result.command = setting ? BLUETOOTH_TX_COMMAND : "undefined";
+    if (setting) result.argument = setting;
     return result;
   }
 

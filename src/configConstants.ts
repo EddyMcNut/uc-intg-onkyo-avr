@@ -215,6 +215,7 @@ export const ENTITY_OPTIONS = {
   createSensors: booleanOption("createSensors", true),
   createTunerPresets: tunerPresetOption("alphabetical"),
   createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
+  createBluetoothTxSelectEntity: booleanOption("createBluetoothTxSelectEntity", true),
   createNumberEntities: booleanOption("createNumberEntities", true)
 };
 
@@ -314,7 +315,8 @@ export interface AvrConfig extends StoredEntityOptions {
   volumeDisplay?: VolumeDisplay; // absolute = 1-100 style, relative = dB style
   adjustVolumeDispl?: boolean; // true = use 0.5 dB steps (×2 / ÷2), false = direct EISCP value
   entityNameStyle?: EntityNameStyle; // long = include host/ip in visible names, short = omit host/ip
-  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createNumberEntities: see ENTITY_OPTIONS
+  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createBluetoothTxSelectEntity,
+  // createNumberEntities: see ENTITY_OPTIONS
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode

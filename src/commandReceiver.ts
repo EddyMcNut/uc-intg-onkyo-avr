@@ -11,7 +11,7 @@ import { getCompatibleListeningModes } from "./listeningModeFilters.js";
 import { classifyAudioFormat, formatAudioTypeName } from "./audioFormatClassifier.js";
 import log, { getLogLevel } from "./loggers.js";
 import { ZoneAgnosticUpdateProcessor } from "./zoneAgnosticUpdateProcessor.js";
-import { SENSOR_SUFFIXES } from "./sensorSuffixes.js";
+import { NUMBER_SUFFIX, SELECT_SUFFIXES, SENSOR_SUFFIXES } from "./sensorSuffixes.js";
 import { diracServiceKeyToOption } from "./diracSelect.js";
 import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX, AV_INFO_REQUERY_PLAYBACK_DELAY } from "./constants.js";
 import type { AvrStateApi } from "./types.js";
@@ -26,7 +26,7 @@ import {
   resolveListeningModes
 } from "./listeningModePreferences.js";
 import { displayInputSourceOption } from "./inputSourcePresentation.js";
-import { NUMBER_SUFFIX } from "./sensorSuffixes.js";
+import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, type BluetoothTxSetting } from "./bluetoothTransmitter.js";
 
 const logSource = "commandReceiver:";
 
@@ -495,6 +495,15 @@ export class CommandReceiver {
     this.driver.updateEntityAttributes(`${entityId}${suffix}`, { [uc.NumberAttributes.State]: uc.NumberStates.On, [uc.NumberAttributes.Value]: value });
   }
 
+  private async handleBluetoothTx(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
+    const setting = avrUpdates.argument as BluetoothTxSetting;
+    log.info("%s [%s] bluetooth transmitter set to: %s", logSource, entityId, setting);
+    this.avrContexts.forEntity(entityId)?.bluetoothTx.reported(setting);
+    this.driver.updateEntityAttributes(`${entityId}${SELECT_SUFFIXES.bluetoothTx}`, {
+      [SelectAttributes.CurrentOption]: BLUETOOTH_TX_OPTIONS[setting]
+    });
+  }
+
   private async handleCenterLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
     const level = Number(avrUpdates.argument);
     log.info("%s [%s] center-temporary-level set to: %s", logSource, entityId, level);
@@ -527,7 +536,8 @@ export class CommandReceiver {
     "tone-front": (u, e) => this.handleToneFront(u, e),
     vocal: (u, e) => this.handleVocal(u, e),
     "center-temporary-level": (u, e) => this.handleCenterLevel(u, e),
-    "subwoofer-temporary-level": (u, e) => this.handleSubwooferLevel(u, e)
+    "subwoofer-temporary-level": (u, e) => this.handleSubwooferLevel(u, e),
+    [BLUETOOTH_TX_COMMAND]: (u, e) => this.handleBluetoothTx(u, e)
   };
 
   setupEiscpListener() {

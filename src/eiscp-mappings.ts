@@ -182,6 +182,7 @@ export const eiscpMappings = {
     "hdmi-cec-control-monitor": "CCM",
     "hdmi-cec": "CEC",
     dirac: "DSS",
+    "bluetooth-transmitter": "sBT",
     "pcm-fixed-mode": "FXP",
     "hi-bit": "HBT",
     "hdmi-signal-format": "HSF",
@@ -1193,6 +1194,12 @@ export const eiscpMappings = {
       slot2: { value: "C02" },
       slot3: { value: "C03" },
       query: { value: "QSTN" }
+    },
+    sBT: {
+      off: { value: "CBT000" },
+      "on-tx": { value: "CBT001" },
+      "on-main-tx": { value: "CBT002" },
+      query: { value: "CQSTN" }
     },
     FXP: {
       off: { value: "00" },

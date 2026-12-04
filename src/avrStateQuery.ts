@@ -3,6 +3,7 @@ import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
 import { QUERY_DEFAULT_DELAY, WAIT_FOR_CONNECT_TIMEOUT } from "./constants.js";
+import { BLUETOOTH_TX_COMMAND } from "./bluetoothTransmitter.js";
 
 const logSource = "avrStateQuery:";
 
@@ -73,6 +74,10 @@ export class AvrStateQueryService {
       await eiscpInstance.command({ zone, command: "subwoofer-temporary-level", args: "query" });
       await delay(threshold);
       await eiscpInstance.command({ zone, command: "dirac", args: "query" });
+      if (zone === "main") {
+        await delay(threshold);
+        await eiscpInstance.command({ zone, command: BLUETOOTH_TX_COMMAND, args: "query" });
+      }
     } catch (err) {
       log.warn(`${logSource} [%s] Failed to query AVR state (%s):`, entityId, context, err);
     }

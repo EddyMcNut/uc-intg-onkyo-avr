@@ -45,6 +45,7 @@ import { DIRAC_OPTION_LABELS } from "./diracSelect.js";
 import { createRemoteEntity as buildRemoteEntity } from "./remoteEntity.js";
 import type { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
+import { BLUETOOTH_TX_OPTIONS } from "./bluetoothTransmitter.js";
 
 const logSource = "entityRegistrar:";
 
@@ -446,6 +447,18 @@ export default class EntityRegistrar {
   // Number entities for tone and levels — optional (createNumberEntities config), see numberEntities.ts.
   createNumberEntities(avrEntry: string, cmdHandler: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): uc.Entity[] {
     return createNumberEntities(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
+  }
+
+  // Bluetooth transmitter select entity — optional (createBluetoothTxSelectEntity config), see bluetoothTransmitter.ts.
+  // The current option stays empty until the AVR reports the setting.
+  createBluetoothTxSelectEntity(avrEntry: string, cmdHandler?: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): Select {
+    const selectEntity = new Select(
+      `${avrEntry}${SELECT_SUFFIXES.bluetoothTx}`,
+      { en: `${this.getDisplayBaseName(avrEntry)} Bluetooth transmitter` },
+      { attributes: { state: SelectStates.On, current_option: "", options: Object.values(BLUETOOTH_TX_OPTIONS) } }
+    );
+    if (cmdHandler) selectEntity.setCmdHandler(cmdHandler);
+    return selectEntity;
   }
 
   // Dirac select entity — optional (createDiracSelectEntity config). Options are fixed, see diracSelect.ts.

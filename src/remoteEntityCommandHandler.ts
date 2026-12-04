@@ -16,6 +16,7 @@ import { REMOTE_SUFFIX } from "./sensorSuffixes.js";
 import log from "./loggers.js";
 import { EiscpDriver } from "./eiscp.js";
 import { AvrConfig } from "./configConstants.js";
+import { sendBluetoothTxSimpleCommand } from "./bluetoothTransmitter.js";
 
 const logSource = "remoteEntityCommandHandler:";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
@@ -322,6 +323,8 @@ export class remoteEntityCommandHandler {
       log.warn("%s [%s] Unknown command: %s", logSource, entity.id, cmdId);
       return uc.StatusCodes.NotImplemented;
     }
+    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entity.id.replace(REMOTE_SUFFIX, ""), eiscp, this.avrContexts);
+    if (bluetoothTx !== undefined) return bluetoothTx;
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s [%s] executing simple command '%s' → %s", logSource, entity.id, cmdId, zonePrefixed);

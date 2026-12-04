@@ -67,7 +67,7 @@ it("queryAvrState sends all query commands in order", async () => {
 
   await avrStateQueryService.queryAvrState(eid, mock, "main", "test");
 
-  expect(commands.length).toBe(11);
+  expect(commands.length).toBe(12);
   expect(commands[0]).toEqual({ zone: "main", command: "system-power", args: "query" });
   expect(commands[1]).toEqual({ zone: "main", command: "input-selector", args: "query" });
   expect(commands[2]).toEqual({ zone: "main", command: "volume", args: "query" });
@@ -79,6 +79,7 @@ it("queryAvrState sends all query commands in order", async () => {
   expect(commands[8]).toEqual({ zone: "main", command: "center-temporary-level", args: "query" });
   expect(commands[9]).toEqual({ zone: "main", command: "subwoofer-temporary-level", args: "query" });
   expect(commands[10]).toEqual({ zone: "main", command: "dirac", args: "query" });
+  expect(commands[11]).toEqual({ zone: "main", command: "bluetooth-transmitter", args: "query" });
 });
 
 it("queryAvrState does not query avr-info", async () => {
@@ -97,7 +98,7 @@ it("queryAvrState does not query avr-info", async () => {
 
   await avrStateQueryService.queryAvrState(eid, mock, "main", "stale");
   expect(commands.some((c) => c.command === "avr-info")).toBe(false);
-  expect(commands.length).toBe(11);
+  expect(commands.length).toBe(12);
 });
 
 it("queryAvrState skips redundant query", async () => {

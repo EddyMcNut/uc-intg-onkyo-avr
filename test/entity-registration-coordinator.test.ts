@@ -12,6 +12,7 @@ function createDependencies() {
     createTunerPresetsSelectEntity: vi.fn((id: string) => ({ id: `${id}_tuner_presets` })),
     createDiracSelectEntity: vi.fn((id: string) => ({ id: `${id}_dirac` })),
     createNumberEntities: vi.fn((id: string) => [{ id: `${id}_bass_number` }]),
+    createBluetoothTxSelectEntity: vi.fn((id: string) => ({ id: `${id}_bluetooth_tx` })),
     getInputSelectorOptions: vi.fn(() => ["CD"]),
     getListeningModeOptions: vi.fn(() => ["Stereo"]),
     getTunerPresetOptions: vi.fn(() => ["Station"])
@@ -24,6 +25,7 @@ function createDependencies() {
       inputSelectorHandler: { handle: vi.fn() } as never,
       tunerPresetsHandler: { handle: vi.fn() } as never,
       diracHandler: { handle: vi.fn() } as never,
+      bluetoothTxHandler: { handle: vi.fn() } as never,
       numberHandler: { handle: vi.fn() } as never,
       remoteEntityCommandHandler: { handle: vi.fn() } as never,
       sharedCommandHandler: vi.fn(),
@@ -45,6 +47,7 @@ const config = {
   createRemoteEntity: false,
   createTunerPresets: false,
   createDiracSelectEntity: false,
+  createBluetoothTxSelectEntity: false,
   createNumberEntities: false
 } as never;
 

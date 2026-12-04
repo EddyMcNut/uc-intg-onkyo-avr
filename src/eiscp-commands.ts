@@ -2395,6 +2395,16 @@ export const eiscpCommands = {
         QSTN: { name: "query", description: "get the Dirac slot selection" }
       }
     },
+    sBT: {
+      name: "bluetooth-transmitter",
+      description: "Bluetooth Transmitter (setup command sBTC, as the AVR's web setup sends it; not in the eISCP documentation)",
+      values: {
+        CBT000: { name: "off", description: "sets the Bluetooth transmitter off" },
+        CBT001: { name: "on-tx", description: "sets the Bluetooth transmitter on (Tx)" },
+        CBT002: { name: "on-main-tx", description: "sets the Bluetooth transmitter on (Main + Tx)" },
+        CQSTN: { name: "query", description: "gets the Bluetooth settings (the transmitter is the BT field)" }
+      }
+    },
     FXP: {
       name: "pcm-fixed-mode",
       description: "PCM Fixed Mode / Fixed PCM Mode",

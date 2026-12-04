@@ -65,6 +65,7 @@ const h = vi.hoisted(() => {
       createTunerPresetsSelectEntity: vi.fn(() => ({ id: "tuner_presets_entity" })),
       createDiracSelectEntity: vi.fn(() => ({ id: "dirac_entity" })),
       createNumberEntities: vi.fn(() => [{ id: "number_entity" }]),
+      createBluetoothTxSelectEntity: vi.fn(() => ({ id: "bluetooth_tx_entity" })),
       createRemoteEntity: vi.fn(() => ({ id: "remote_entity" })),
       getListeningModeOptions: vi.fn(() => ["option1"]),
       getInputSelectorOptions: vi.fn(() => ["input1"]),

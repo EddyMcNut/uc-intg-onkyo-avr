@@ -7,6 +7,7 @@ import { ALBUM_ART, SONG_INFO, QUERY_DEFAULT_DELAY } from "./constants.js";
 import type { ICommandReceiver } from "./types.js";
 import { REMOTE_SUFFIX } from "./sensorSuffixes.js";
 import { toServiceId, toSourceId } from "./networkServices.js";
+import { BLUETOOTH_TX_COMMAND } from "./bluetoothTransmitter.js";
 
 const logSource = "avrState:";
 
@@ -361,6 +362,8 @@ export class AvrStateManager {
     await eiscpInstance.command({ zone, command: "vocal", args: "query" });
     await eiscpInstance.command({ zone, command: "center-temporary-level", args: "query" });
     await eiscpInstance.command({ zone, command: "subwoofer-temporary-level", args: "query" });
+    // The Bluetooth transmitter is an AVR-wide setting, asked with the main zone.
+    if (zone === "main") await eiscpInstance.command({ zone, command: BLUETOOTH_TX_COMMAND, args: "query" });
 
     await delay(threshold);
     await eiscpInstance.command({ zone, command: "dirac", args: "query" });

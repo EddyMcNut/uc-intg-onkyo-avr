@@ -202,6 +202,7 @@ The command result means that the command was accepted or queued. The authoritat
 - `AvrStateManager` — per-zone state and entity-state projection.
 - `EiscpCommandWorkflow` — TuneIn and network-service multi-command workflows.
 - `PlayMediaCommandHandler` — media-service playback decisions.
+- `BluetoothTxControl` (`bluetoothTransmitter.ts`, one per AVR in its `AvrContext`) — the Bluetooth transmitter setting (setup command `sBTC`): one change at a time, confirmed by asking the AVR right after the change (queue threshold) and then every second (at most 4 checks), since the AVR reports no change by itself; used by its select entity and its simple commands.
 - `NumberEntityHandler` — the optional number entities (tone, vocal, temporary center and subwoofer level): `NUMBER_SETTINGS` in `numberEntities.ts` holds each one's range, step and eISCP encoding; reports reach them through `CommandReceiver`, next to the sensors of the same values.
 
 ### Protocol / pure-function layer
