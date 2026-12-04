@@ -143,8 +143,18 @@ describe("handleDsn and the tuner preset selection", () => {
       { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
     ]);
     const presetUpdates = () => updates.filter(([id]) => id.endsWith("_tuner_presets")).map(([, a]) => a.current_option);
-    return { processor, presetUpdates, raw: eiscp.raw };
+    const frontPanelUpdates = () => updates.filter(([id]) => id.endsWith("_front_panel_display_sensor")).map(([, a]) => a.value);
+    return { processor, presetUpdates, frontPanelUpdates, raw: eiscp.raw };
   }
+
+  // A preset recall on DAB brings a new DSN but no FLD: the front panel sensor kept the previous station.
+  it("the station name updates the front panel display; the empty DSN while tuning leaves it", async () => {
+    const { processor, frontPanelUpdates } = dabProcessor();
+    await processor.handleDsn(ENTITY, "Sky Xmas        ", "main");
+    await processor.handleDsn(ENTITY, "                ", "main");
+    await processor.handleDsn(ENTITY, "JOEnstop        ", "main");
+    expect(frontPanelUpdates()).toEqual(["Sky Xmas", "JOEnstop"]);
+  });
 
   it("an empty DSN leaves the selection, the name then sets it", async () => {
     const { processor, presetUpdates } = dabProcessor();

@@ -31,6 +31,11 @@ export class AvrStateQueryService {
     this.lastQueries.set(entityId, Date.now());
   }
 
+  // Forget the last query of the given entity, so the next one is not skipped as redundant.
+  forgetQuery(entityId: string): void {
+    this.lastQueries.delete(entityId);
+  }
+
   // Record multiple queries at once (used by batch operations).
   recordQueries(avrEntries: Iterable<string>): void {
     const now = Date.now();

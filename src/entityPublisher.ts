@@ -77,6 +77,12 @@ export class EntityPublisher {
     this.d.driver.updateEntityAttributes(`${avrEntry}${SELECT_SUFFIXES.tunerPresets}`, { [SelectAttributes.Options]: options });
   }
 
+  // Select a station in the existing tuner presets select entity.
+  updateTunerPresetsCurrentOption(avrConfig: AvrConfig, label: string): void {
+    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
+    this.d.driver.updateEntityAttributes(`${avrEntry}${SELECT_SUFFIXES.tunerPresets}`, { [SelectAttributes.CurrentOption]: label });
+  }
+
   // Push the current AVR-reported names to both entities that expose source options.
   updateInputSourceOptions(avrConfig: AvrConfig): void {
     const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);

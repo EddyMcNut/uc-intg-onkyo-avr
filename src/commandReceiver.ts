@@ -335,7 +335,9 @@ export class CommandReceiver {
       return;
     }
     const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    const label = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets.labelBySlot(avrUpdates.argument) : undefined;
+    const store = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets : undefined;
+    store?.noteReportedSlot(entityId, avrUpdates.argument);
+    const label = store?.labelBySlot(avrUpdates.argument);
     if (label) log.debug("%s [%s] Tuner preset slot %d is '%s'", logSource, entityId, avrUpdates.argument, label);
     this.driver.updateEntityAttributes(`${entityId}_tuner_presets`, {
       [SelectAttributes.CurrentOption]: label ?? ""

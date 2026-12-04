@@ -83,3 +83,36 @@ it("a reconfigure that switches an entity option off removes those entities, and
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// Entities the Remote already uses are also in the configured pool, which answers its state requests: switched off,
+// they kept showing ON with their values and working until a restart.
+it("a reconfigure that switches an entity option off marks the entities the Remote uses unavailable and drops them", async () => {
+  const tmp = mkTmpDir();
+  try {
+    const configStore = new ConfigStore(configPathFor(tmp));
+    const avr = { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" as const };
+    configStore.save({ avrs: [{ ...avr, createNumberEntities: true }] });
+    const zone = "TX-RZ50 192.168.2.103 main";
+    const configured = new Set([`${zone}_bass_number`, `${zone}_vocal_number`, `${zone}_bass_sensor`]);
+    const updates: Array<[string, Record<string, unknown>]> = [];
+    const api = fakeIntegrationApi(tmp, {
+      getConfiguredEntities: () => ({ getEntity: () => undefined, contains: (id: string) => configured.has(id), removeEntity: (id: string) => configured.delete(id) }),
+      updateEntityAttributes: (id: string, attrs: Record<string, unknown>) => (updates.push([id, attrs]), configured.has(id))
+    });
+    const OnkyoDriver = (await import("../src/driver.js")).default as any;
+    const drv = new OnkyoDriver(api);
+
+    configStore.save({ avrs: [{ ...avr, createNumberEntities: false }] });
+    drv.config = configStore.load();
+    updates.length = 0;
+    drv.registerAvailableEntities();
+
+    expect(updates.filter(([, attrs]) => attrs.state === "UNAVAILABLE")).toEqual([
+      [`${zone}_bass_number`, { state: "UNAVAILABLE" }],
+      [`${zone}_vocal_number`, { state: "UNAVAILABLE" }]
+    ]);
+    expect([...configured]).toEqual([`${zone}_bass_sensor`]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

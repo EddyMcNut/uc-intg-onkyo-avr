@@ -36,6 +36,7 @@ const h = vi.hoisted(() => {
   return {
     eventHandlers: handlers,
     availableEntityIds: new Set<string>(),
+    configuredEntityIds: new Set<string>(),
     mockDriver: {
       init: vi.fn(),
       on: vi.fn((event: string, handler: (...args: any[]) => any) => {
@@ -46,6 +47,11 @@ const h = vi.hoisted(() => {
       getAvailableEntities: vi.fn(() => ({
         contains: vi.fn((id: string) => h.availableEntityIds.has(id)),
         removeEntity: vi.fn((id: string) => h.availableEntityIds.delete(id))
+      })),
+      getConfiguredEntities: vi.fn(() => ({
+        contains: vi.fn((id: string) => h.configuredEntityIds.has(id)),
+        removeEntity: vi.fn((id: string) => h.configuredEntityIds.delete(id)),
+        getEntity: vi.fn()
       })),
       setDeviceState: vi.fn(),
       updateEntityAttributes: vi.fn()
@@ -209,7 +215,7 @@ vi.mock("../src/avrState.js", () => ({
 }));
 // The driver creates its own AvrStateQueryService; every instance is this one shared mock.
 vi.mock("../src/avrStateQuery.js", () => {
-  const avrStateQueryService = { queryAvrState: vi.fn(), recordQueries: vi.fn(), shouldQuery: vi.fn(() => true), recordQuery: vi.fn() };
+  const avrStateQueryService = { queryAvrState: vi.fn(), recordQueries: vi.fn(), shouldQuery: vi.fn(() => true), recordQuery: vi.fn(), forgetQuery: vi.fn() };
   return {
     avrStateQueryService,
     AvrStateQueryService: function () {
@@ -271,6 +277,7 @@ let OnkyoDriver: any;
 beforeEach(() => {
   vi.clearAllMocks();
   h.availableEntityIds.clear();
+  h.configuredEntityIds.clear();
   for (const list of Object.values(h.ctorArgs)) list.length = 0;
 });
 
@@ -427,6 +434,54 @@ describe("OnkyoDriver", () => {
       // sensors carry no option list, and entities of an unknown zone are left alone
       expect(mockDriver.updateEntityAttributes).not.toHaveBeenCalledWith(`${zone}_volume_sensor`, expect.anything());
       expect(mockDriver.updateEntityAttributes).not.toHaveBeenCalledWith("other main_tuner_presets", expect.anything());
+    });
+
+    // AVR answers that arrive before the Remote subscribes an entity never reach it, and the subscription's own query
+    // was skipped right after one: number entities switched on in a setup stayed unavailable on the Remote.
+    it("SubscribeEntities lets a zone with an entity subscribed for the first time be queried again, once", async () => {
+      const driver = await createDriver();
+      const { avrStateQueryService } = (await import("../src/avrStateQuery.js")) as any;
+      avrStateQueryService.forgetQuery.mockClear();
+      const zone = "TX-RZ50 1.2.3.4 main";
+      const other = "TX-RZ50 1.2.3.5 main";
+      driver.avrInstances.set(zone, { commandSender: { sharedCmdHandler: vi.fn() } });
+      // The library takes on only the entities this configuration offers; the number entity is not offered yet.
+      for (const id of [zone, `${zone}_volume_sensor`, `${other}_volume_sensor`]) h.configuredEntityIds.add(id);
+
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_volume_sensor`, `${other}_volume_sensor`, `${zone}_bass_number`]);
+      expect(avrStateQueryService.forgetQuery.mock.calls).toEqual([[zone], [other]]);
+      // Once per zone and batch: a query takes seconds, and a later entity of the zone could otherwise query again.
+      expect(driver.subscriptionHandler.handle.mock.calls).toEqual([[zone], [`${other}_volume_sensor`]]);
+
+      // The Remote subscribes everything again on each reconnect: no extra query for that.
+      avrStateQueryService.forgetQuery.mockClear();
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_volume_sensor`, `${other}_volume_sensor`]);
+      expect(avrStateQueryService.forgetQuery).not.toHaveBeenCalled();
+
+      // The Remote subscribes the entity on its page while it is not offered (switched off): that does not count. Once
+      // it is offered (switched on) and subscribed again, it is subscribed for the first time.
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_bass_number`]);
+      expect(avrStateQueryService.forgetQuery).not.toHaveBeenCalled();
+      h.configuredEntityIds.add(`${zone}_bass_number`);
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_bass_number`]);
+      expect(avrStateQueryService.forgetQuery.mock.calls).toEqual([[zone]]);
+    });
+
+    // Switched off in a setup and on again: the Remote subscribes it anew, so it counts as a first subscription.
+    it("SubscribeEntities counts an entity that was taken away and offered again as subscribed for the first time", async () => {
+      const driver = await createDriver();
+      const { avrStateQueryService } = (await import("../src/avrStateQuery.js")) as any;
+      const zone = "TX-RZ50 1.2.3.4 main";
+      h.configuredEntityIds.add(zone).add(`${zone}_bass_number`);
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_bass_number`]);
+      driver.dropEntity(`${zone}_bass_number`);
+      expect(h.configuredEntityIds.has(`${zone}_bass_number`)).toBe(false);
+      // Offered again: the library takes it on at the Remote's next subscription.
+      h.configuredEntityIds.add(`${zone}_bass_number`);
+      avrStateQueryService.forgetQuery.mockClear();
+
+      await eventHandlers[uc.Events.SubscribeEntities]([zone, `${zone}_bass_number`]);
+      expect(avrStateQueryService.forgetQuery.mock.calls).toEqual([[zone]]);
     });
 
     it("UnsubscribeEntities logs entity IDs", async () => {
@@ -875,6 +930,18 @@ describe("OnkyoDriver", () => {
       }
       expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Tuner presets collected from the AVR: %d station(s): %s", "avrInfoApplier:", "TX-RZ50_1.2.3.4_main", 3, "NPO FunX, R10 80s, STRKSTAD");
       expect(mockLog.debug).toHaveBeenCalledWith("%s [%s] Updating Tuner Presets select with %d station(s)", "entityPublisher:", "TX-RZ50_1.2.3.4_main", 3);
+    });
+
+    // After connecting, the AVR's PRS answer (slot 12, "NPO FunX") arrived before its preset list: the select stayed
+    // empty, as the AVR reports its slot only on a change.
+    it("selects the slot the AVR reported before its preset list arrived, on that zone only", async () => {
+      const driver = await createDriverWithPresets();
+      (driver as any).avrContexts.forEntity("TX-RZ50_1.2.3.4_main").tunerPresets.noteReportedSlot("TX-RZ50_1.2.3.4_main", 12);
+
+      driver.handleAvrInfo("TX-RZ50_1.2.3.4_main");
+
+      const selections = (mockDriver.updateEntityAttributes.mock.calls as any[][]).filter(([, attrs]) => "current_option" in attrs);
+      expect(selections).toEqual([["TX-RZ50_1.2.3.4_main_tuner_presets", { current_option: "NPO FunX" }]]);
     });
 
     it("refreshes the select when NRI repeats, even when stations did not change", async () => {

@@ -249,6 +249,9 @@ export class ZoneAgnosticUpdateProcessor {
       }
       await this.renderZoneMedia(zoneEntityId, true);
     }
+    // On DAB the AVR's display shows the station name, but a preset recall brings no front panel text (FLD) by
+    // itself: without this the sensor keeps the previous station. The empty DSN while tuning leaves it.
+    if (name) this.updateFrontPanelDisplay(affectedZones, name);
 
     // Asked once per name: the AVR repeats the same DSN (in bursts, and on every state query).
     if (label) {

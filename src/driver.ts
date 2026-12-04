@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { delay } from "./utils.js";
 import { SetupInputSourceProbe } from "./setupInputSourceProbe.js";
 import { EntityRegistrationCoordinator } from "./entityRegistrationCoordinator.js";
-import { ALL_SUFFIXES, SELECT_SUFFIXES } from "./sensorSuffixes.js";
+import { ALL_SUFFIXES, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.js";
 import { AvrInfoRefresh } from "./avrInfoRefresh.js";
 import { AvrInfoApplier } from "./avrInfoApplier.js";
 import { EntityPublisher } from "./entityPublisher.js";
@@ -54,6 +54,8 @@ export default class Driver {
   private readonly configStore: ConfigStore;
   // Debounces state queries per zone entity; shared by the driver and the subscription handler.
   private readonly avrStateQuery = new AvrStateQueryService();
+  // Entities the Remote subscribed (see the SubscribeEntities handler); an entity taken away is forgotten.
+  private readonly subscribedEntities = new Set<string>();
   private readonly mediaBrowser: MediaBrowser;
   private driverVersion: string = "unknown";
 
@@ -243,16 +245,30 @@ export default class Driver {
     // A reconfigure can switch an entity option off (sensors, number entities, ...): drop the entities of each zone
     // that this config no longer creates, so the Remote stops offering them. Zones and AVRs that are gone are
     // handled in reconcileConfiguration.
-    const availablePool = this.driver.getAvailableEntities();
     for (const avr of this.config.avrs ?? []) {
       const zoneEntityId = buildEntityId(avr.model, avr.ip, avr.zone);
       for (const id of ALL_SUFFIXES.map((suffix) => `${zoneEntityId}${suffix}`)) {
-        if (!registered.has(id) && availablePool.contains(id)) {
-          availablePool.removeEntity(id);
+        if (!registered.has(id) && this.dropEntity(id)) {
           log.info("%s [%s] Entity no longer created by the configuration, removed: %s", logSource, zoneEntityId, id);
         }
       }
     }
+  }
+
+  // Take an entity away from the Remote. Besides the available pool, an entity the Remote already uses (on a page or
+  // in an activity) is in the configured pool, which answers the Remote's state requests and takes updates: there it
+  // is shown as unavailable and dropped, as after a restart, instead of working on until then. Returns true when the
+  // entity was available.
+  private dropEntity(id: string): boolean {
+    this.subscribedEntities.delete(id);
+    const configuredPool = this.driver.getConfiguredEntities();
+    if (configuredPool.contains(id)) {
+      // Every entity type has the state UNAVAILABLE.
+      this.driver.updateEntityAttributes(id, { state: uc.SensorStates.Unavailable });
+      configuredPool.removeEntity(id);
+    }
+    const availablePool = this.driver.getAvailableEntities();
+    return availablePool.contains(id) && availablePool.removeEntity(id);
   }
 
   // Forget everything of the zones and AVRs that `nextConfig` no longer has: connections, zone instances, available
@@ -267,11 +283,8 @@ export default class Driver {
       if (physicalAVR && !keptPhysicalAvrs.has(physicalAVR)) this.avrContexts.delete(physicalAVR);
     }
 
-    const availablePool = this.driver.getAvailableEntities();
     for (const entityId of removedZones) {
-      for (const id of [entityId, ...ALL_SUFFIXES.map((suffix) => `${entityId}${suffix}`)]) {
-        if (availablePool.contains(id)) availablePool.removeEntity(id);
-      }
+      for (const id of [entityId, ...ALL_SUFFIXES.map((suffix) => `${entityId}${suffix}`)]) this.dropEntity(id);
     }
   }
 
@@ -493,8 +506,25 @@ export default class Driver {
     this.driver.on(uc.Events.SubscribeEntities, (entityIds: string[]) => {
       return this.runEventHandler("SubscribeEntities", async () => {
         log.info("%s Entities subscribed: %s", logSource, entityIds.join(", "));
+        // The library drops updates of entities the Remote has not subscribed yet, so AVR answers that arrived before
+        // (the query after connecting, or after a setup that switched an entity on) never reached them, and the
+        // subscription's own query is skipped when one ran just before. A zone with an entity subscribed for the first
+        // time is therefore queried once, whatever the last query; entities subscribed before do not count (the Remote
+        // subscribes all of them again on every reconnect). Only entities the library took on count: the Remote also
+        // subscribes the ones on its pages that this configuration does not create, and those are ignored.
+        const configuredPool = this.driver.getConfiguredEntities();
+        const firstTime = entityIds.filter((id) => !this.subscribedEntities.has(id) && configuredPool.contains(id));
+        const firstTimeZones = new Set(firstTime.map(baseEntityIdOf));
+        for (const id of firstTime) this.subscribedEntities.add(id);
+        for (const zoneEntityId of firstTimeZones) this.avrStateQuery.forgetQuery(zoneEntityId);
+        // The subscription handler acts per zone (query, reconnect), so once per zone and batch: a query takes seconds,
+        // and the zone's next entity, handled after it, could otherwise find the debounce expired and query again.
+        const handledZones = new Set<string>();
         for (const entityId of entityIds) {
           this.entityPublisher.pushOptionsOnSubscribe(entityId);
+          const zoneEntityId = baseEntityIdOf(entityId);
+          if (handledZones.has(zoneEntityId)) continue;
+          handledZones.add(zoneEntityId);
           await this.subscriptionHandler.handle(entityId);
         }
       });

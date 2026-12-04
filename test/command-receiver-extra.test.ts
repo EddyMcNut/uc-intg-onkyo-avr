@@ -71,6 +71,17 @@ describe("handlePreset", () => {
     const selections = (driverMock.updateEntityAttributes.mock.calls as any[][]).filter(([id]) => String(id).endsWith("_tuner_presets")).map(([, attrs]) => attrs.current_option);
     expect(selections).toEqual(["SkyRadio", "STRKSTAD (FM)", "STRKSTAD (DAB)", ""]);
   });
+
+  it("keeps a slot reported before the preset list arrived, to be named once the list is in", async () => {
+    const { receiver } = await makeReceiver();
+    const store = testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets;
+    store.clear();
+    const prs = { command: "preset", argument: 24, zone: "main", iscpCommand: "PRS18", host: "192.168.2.103", port: 60128, model: "TX-RZ50" };
+    await (receiver as any).eventHandlers.preset(prs, "TX-RZ50 192.168.2.103 main", "main");
+
+    store.set([{ slot: 24, name: "SkyRadio", band: "2", freq: "0" }]);
+    expect(store.takeUnresolvedSlotLabel("TX-RZ50 192.168.2.103 main")).toBe("SkyRadio");
+  });
 });
 
 describe("handleAudioMuting", () => {

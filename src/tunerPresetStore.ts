@@ -73,6 +73,8 @@ export class TunerPresetStore {
   // Every named slot per lower-case station name, in slot order: a name on several slots (STRKSTAD: DAB 22, FM 40)
   // is recalled on the slot of the current band (on FM, FM slot 40, not the lower DAB slot 22).
   private slotsByName = new Map<string, AvrTunerPreset[]>();
+  // Per zone entity: the slot the AVR reported before the list was collected (see noteReportedSlot).
+  private unresolvedSlots = new Map<string, number>();
 
   // Store the presets collected for the AVR. Returns true when the effective list changed.
   set(presets: AvrTunerPreset[]): boolean {
@@ -130,6 +132,22 @@ export class TunerPresetStore {
   labelForName(name: string, band: string): string | undefined {
     const preset = (this.slotsByName.get(name.trim().toLowerCase()) ?? []).find((p) => p.band === band);
     return preset ? this.labelBySlot(preset.slot) : undefined;
+  }
+
+  // Remember the slot the AVR reported for a zone (`PRS`) while no preset list is collected: after connecting, the
+  // AVR's PRS answer can arrive before its NRI reply, so the option of that slot is only known once set() ran.
+  noteReportedSlot(zoneEntityId: string, slot: number): void {
+    if (this.has()) this.unresolvedSlots.delete(zoneEntityId);
+    else this.unresolvedSlots.set(zoneEntityId, slot);
+  }
+
+  // The option label for a slot reported before the list was collected, given once; undefined when no such slot is
+  // waiting, the list is still missing, or the slot holds no station.
+  takeUnresolvedSlotLabel(zoneEntityId: string): string | undefined {
+    const slot = this.unresolvedSlots.get(zoneEntityId);
+    if (slot === undefined || !this.has()) return undefined;
+    this.unresolvedSlots.delete(zoneEntityId);
+    return this.labelBySlot(slot);
   }
 
   // Forget the collected presets, e.g. when the AVR stops answering with a preset list.

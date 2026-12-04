@@ -88,6 +88,21 @@ describe("tunerPresetStore", () => {
     expect(store(AVR).labelBySlot(40)).toBeUndefined();
   });
 
+  // After connecting, the AVR's PRS answer can arrive before its preset list: that slot is named once the list is in.
+  it("names a slot reported before the list was collected once, per zone; a slot reported after it waits for nothing", () => {
+    store(AVR).noteReportedSlot("main", 24);
+    store(AVR).noteReportedSlot("zone2", 6);
+    expect(store(AVR).takeUnresolvedSlotLabel("main")).toBeUndefined();
+
+    store(AVR).set([preset(24, "SkyRadio"), preset(5, "Veronica")]);
+    expect(store(AVR).takeUnresolvedSlotLabel("main")).toBe("SkyRadio");
+    expect(store(AVR).takeUnresolvedSlotLabel("main")).toBeUndefined();
+    expect(store(AVR).takeUnresolvedSlotLabel("zone2")).toBeUndefined();
+
+    store(AVR).noteReportedSlot("main", 5);
+    expect(store(AVR).takeUnresolvedSlotLabel("main")).toBeUndefined();
+  });
+
   it("maps an option back to its slot, and a station name shown on a band to its option", () => {
     store(AVR).set([preset(22, "STRKSTAD"), preset(40, "STRKSTAD", "1", "107.20"), preset(5, "Veronica")]);
 

@@ -58,6 +58,10 @@ export class AvrInfoApplier {
       if (zone.tunerPresets) {
         this.d.publisher.registerTunerPresetsEntity(zone.avrConfig);
         this.d.publisher.updateTunerPresetsOptions(zone.avrConfig, resolution.presetsChanged);
+        // A slot the AVR reported before this list arrived can be named now; nothing else selects it again (the AVR
+        // reports its slot only on a change or when asked).
+        const label = physicalAVR ? this.d.avrContexts.get(physicalAVR).tunerPresets.takeUnresolvedSlotLabel(zone.zoneEntry) : undefined;
+        if (label) this.d.publisher.updateTunerPresetsCurrentOption(zone.avrConfig, label);
       }
       if (stored || zone.avrDataChanged) {
         changedZones.push(zone.avrConfig);
