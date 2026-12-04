@@ -20,6 +20,8 @@ interface EntityState {
   volume: number;
   // Service selected ahead of the AVR's confirmation (see markServiceEntryPending).
   pendingServiceEntry?: string;
+  // Switched on from standby, the full state is still to be asked (see setPowerState).
+  refreshOnNextSource?: boolean;
 }
 
 // Manages per-entity state (source, volume, power, etc.) — each AVR zone has independent state.
@@ -85,6 +87,10 @@ export class AvrStateManager {
 
     if (state.powerState !== normalizedPowerState) {
       log.info("%s [%s] power state changed from '%s' to '%s'", logSource, entityId, state.powerState, powerState);
+      // Switched on from standby: the AVR reports source, mute and tone by itself, but not the volume, the audio and
+      // video information or the front panel. Its first source report after switching on asks for the full state
+      // (see setSource), also when the source is the same as before standby.
+      if (state.powerState === "standby" && normalizedPowerState === "on") state.refreshOnNextSource = true;
       state.powerState = normalizedPowerState;
       this.applyMediaPlayerState(entityId, driver);
       this.applyRemoteState(entityId, driver);
@@ -161,7 +167,16 @@ export class AvrStateManager {
     const state = this.getState(entityId);
     const normalizedSource = toSourceId(source);
 
+    if (state.refreshOnNextSource && state.source === normalizedSource) {
+      state.refreshOnNextSource = false;
+      log.info("%s [%s] switched on, querying the AVR state", logSource, entityId);
+      this.applyMediaPlayerState(entityId, _driver);
+      this.refreshAvrState(entityId, eiscpInstance, zone, _driver);
+      return false;
+    }
+
     if (state.source !== normalizedSource) {
+      state.refreshOnNextSource = false;
       log.info("%s [%s] source changed from '%s' to '%s'", logSource, entityId, state.source, source);
       state.source = normalizedSource;
       state.playbackStatus = "unknown";
