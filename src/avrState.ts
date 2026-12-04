@@ -1,38 +1,15 @@
 import * as uc from "@unfoldedcircle/integration-api";
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
 import { ALBUM_ART, SONG_INFO, QUERY_DEFAULT_DELAY } from "./constants.js";
 import type { ICommandReceiver } from "./types.js";
 import { REMOTE_SUFFIX } from "./sensorSuffixes.js";
+import { toServiceId, toSourceId } from "./networkServices.js";
+import { BLUETOOTH_TX_COMMAND } from "./bluetoothTransmitter.js";
 
 const logSource = "avrState:";
-
-// The AVR may report friendly input names instead of the short aliases used by the
-// integration internally. Keep the state vocabulary canonical so source-dependent
-// features (NET browsing, metadata and album art) work with AVR-reported inputs too.
-const SOURCE_ALIASES: Record<string, string> = {
-  network: "net",
-  net: "net",
-  "music-server": "music-server",
-  musicserver: "music-server",
-  "internet-radio": "internet-radio",
-  internetradio: "internet-radio",
-  "iradio-favorite": "internet-radio-favorite",
-  iradiofavorite: "internet-radio-favorite",
-  usb: "usb",
-  bluetooth: "bluetooth",
-  tuner: "tuner",
-  fm: "fm",
-  am: "am",
-  dab: "dab"
-};
-
-function normalizeSource(source: string): string {
-  const normalized = source.trim().toLowerCase().replace(/\s+/g, "-");
-  return SOURCE_ALIASES[normalized] ?? normalized;
-}
 
 /** State for a single AVR entity */
 interface EntityState {
@@ -42,6 +19,10 @@ interface EntityState {
   audioFormat: string;
   powerState: string;
   volume: number;
+  // Service selected ahead of the AVR's confirmation (see markServiceEntryPending).
+  pendingServiceEntry?: string;
+  // Switched on from standby, the full state is still to be asked (see setPowerState).
+  refreshOnNextSource?: boolean;
 }
 
 // Manages per-entity state (source, volume, power, etc.) — each AVR zone has independent state.
@@ -107,6 +88,10 @@ export class AvrStateManager {
 
     if (state.powerState !== normalizedPowerState) {
       log.info("%s [%s] power state changed from '%s' to '%s'", logSource, entityId, state.powerState, powerState);
+      // Switched on from standby: the AVR reports source, mute and tone by itself, but not the volume, the audio and
+      // video information or the front panel. Its first source report after switching on asks for the full state
+      // (see setSource), also when the source is the same as before standby.
+      if (state.powerState === "standby" && normalizedPowerState === "on") state.refreshOnNextSource = true;
       state.powerState = normalizedPowerState;
       this.applyMediaPlayerState(entityId, driver);
       this.applyRemoteState(entityId, driver);
@@ -181,9 +166,18 @@ export class AvrStateManager {
   // Set source for an entity, returns true if changed
   setSource(entityId: string, source: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean {
     const state = this.getState(entityId);
-    const normalizedSource = normalizeSource(source);
+    const normalizedSource = toSourceId(source);
+
+    if (state.refreshOnNextSource && state.source === normalizedSource) {
+      state.refreshOnNextSource = false;
+      log.info("%s [%s] switched on, querying the AVR state", logSource, entityId);
+      this.applyMediaPlayerState(entityId, _driver);
+      this.refreshAvrState(entityId, eiscpInstance, zone, _driver);
+      return false;
+    }
 
     if (state.source !== normalizedSource) {
+      state.refreshOnNextSource = false;
       log.info("%s [%s] source changed from '%s' to '%s'", logSource, entityId, state.source, source);
       state.source = normalizedSource;
       state.playbackStatus = "unknown";
@@ -204,9 +198,26 @@ export class AvrStateManager {
   }
 
   // Set sub-source for an entity, returns true if changed
+  // The sub-source was set ahead of the AVR (optimistically, when a source is selected): the AVR's first service list
+  // header for it must still run the service entry, although the sub-source no longer changes then.
+  markServiceEntryPending(entityId: string, serviceId: string): void {
+    this.getState(entityId).pendingServiceEntry = toServiceId(serviceId);
+  }
+
+  isServiceEntryPending(entityId: string, serviceId: string): boolean {
+    return this.states.get(entityId)?.pendingServiceEntry === toServiceId(serviceId);
+  }
+
+  clearServiceEntryPending(entityId: string): void {
+    const state = this.states.get(entityId);
+    if (state) delete state.pendingServiceEntry;
+  }
+
   setSubSource(entityId: string, subSource: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean {
     const state = this.getState(entityId);
-    const normalizedSubSource = subSource.toLowerCase().replace(/\s+/g, "-");
+    const normalizedSubSource = toServiceId(subSource);
+    // Switching to another service drops a confirmation still awaited for the previous one.
+    if (state.pendingServiceEntry !== undefined && state.pendingServiceEntry !== normalizedSubSource) delete state.pendingServiceEntry;
 
     if (state.subSource !== normalizedSubSource) {
       log.info("%s [%s] sub-source changed from '%s' to '%s'", logSource, entityId, state.subSource, subSource);
@@ -351,6 +362,8 @@ export class AvrStateManager {
     await eiscpInstance.command({ zone, command: "vocal", args: "query" });
     await eiscpInstance.command({ zone, command: "center-temporary-level", args: "query" });
     await eiscpInstance.command({ zone, command: "subwoofer-temporary-level", args: "query" });
+    // The Bluetooth transmitter is an AVR-wide setting, asked with the main zone.
+    if (zone === "main") await eiscpInstance.command({ zone, command: BLUETOOTH_TX_COMMAND, args: "query" });
 
     await delay(threshold);
     await eiscpInstance.command({ zone, command: "dirac", args: "query" });
@@ -379,6 +392,3 @@ export class AvrStateManager {
     // NSV000 + NLA/NLAL flow and must not use the legacy NET menu commands.
   }
 }
-
-// Singleton instance of the state manager
-export const avrStateManager = new AvrStateManager();

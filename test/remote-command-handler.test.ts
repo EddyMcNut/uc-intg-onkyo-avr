@@ -1,7 +1,8 @@
+import type { AvrConfig } from "../src/configConstants.js";
+import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import * as uc from "@unfoldedcircle/integration-api";
-import { clearAllAvrInputs, setAvrInputs } from "../src/inputSourceStore.js";
 
 vi.mock("../src/utils.js", () => ({
   ensureEiscpConnected: vi.fn().mockResolvedValue(true),
@@ -20,7 +21,13 @@ function makeMockEiscp(connected = true) {
   eiscp.command = vi.fn().mockResolvedValue(undefined);
   eiscp.raw = vi.fn().mockResolvedValue(undefined);
   eiscp.rawIfAvailable = vi.fn().mockResolvedValue(true);
+  eiscp.rawLatest = vi.fn().mockResolvedValue(undefined);
   return eiscp;
+}
+
+// The handler only reads the entity id; a full uc.Remote is not needed for these tests.
+function remoteEntity(): uc.Entity {
+  return { id: REMOTE_ID, attributes: {} } as unknown as uc.Entity;
 }
 
 function makeHandler(overrides: any = {}) {
@@ -29,7 +36,7 @@ function makeHandler(overrides: any = {}) {
   const connMgr = {
     getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: undefined })
   };
-  const instance = {
+  const instance: { config: AvrConfig } = {
     config: {
       model: "TX-RZ50",
       ip: "192.168.1.100",
@@ -52,7 +59,7 @@ function makeHandler(overrides: any = {}) {
 
 async function createHandler(mock: ReturnType<typeof makeHandler>) {
   const { remoteEntityCommandHandler } = await import("../src/remoteEntityCommandHandler.js");
-  return new remoteEntityCommandHandler(mock.driver as any, mock.connMgr as any, mock.avrMgr as any, mock.avrStateApi as any);
+  return new remoteEntityCommandHandler(mock.driver as any, mock.connMgr as any, mock.avrMgr as any, mock.avrStateApi as any, testAvrContexts);
 }
 
 describe("remoteEntityCommandHandler", () => {
@@ -61,7 +68,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.avrMgr.get.mockReturnValue(undefined);
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.On, {});
 
     expect(result).toBe(uc.StatusCodes.NotFound);
@@ -73,7 +80,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.connMgr.getPhysicalConnection.mockReturnValue(undefined);
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.On, {});
 
     expect(result).toBe(uc.StatusCodes.ServiceUnavailable);
@@ -85,7 +92,7 @@ describe("remoteEntityCommandHandler", () => {
     (ensureEiscpConnected as any).mockResolvedValueOnce(false);
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.On, {});
 
     expect(result).toBe(uc.StatusCodes.Timeout);
@@ -95,7 +102,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.On, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -107,7 +114,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.Off, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -120,7 +127,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.avrStateApi.isEntityOn.mockReturnValue(false);
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.Toggle, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -132,7 +139,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.VolumeUp, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -143,7 +150,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.ChannelDown, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -154,11 +161,11 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("ignores volume slider when volumeDisplay is relative", async () => {
@@ -166,7 +173,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.instance.config.volumeDisplay = "relative";
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -177,7 +184,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.MuteToggle, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -188,7 +195,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "TV" });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -196,17 +203,17 @@ describe("remoteEntityCommandHandler", () => {
   });
 
   it("routes a generated reported-source command with spaces through input-selector", async () => {
-    setAvrInputs("TX-RZ50 192.168.1.100", [{ id: "0e", name: "TuneIn Radio" }]);
+    testAvrContexts.get("TX-RZ50 192.168.1.100").inputs.set([{ id: "0e", name: "TuneIn Radio" }]);
     try {
       const mock = makeHandler();
       const handler = await createHandler(mock);
-      const entity = { id: REMOTE_ID, attributes: {} };
+      const entity = remoteEntity();
       const result = await handler.handle(entity, "INPUT_REPORTED_TuneIn%20Radio", {});
 
       expect(result).toBe(uc.StatusCodes.Ok);
       expect(mock.mockEiscp.command).toHaveBeenCalledWith({ zone: "main", command: "input-selector", args: "tunein radio" });
     } finally {
-      clearAllAvrInputs();
+      testAvrContexts.clear();
     }
   });
 
@@ -214,7 +221,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "multi-zone input-selector BD" });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -225,7 +232,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "raw MV L@@@" });
 
     expect(result).toBe(uc.StatusCodes.BadRequest);
@@ -236,7 +243,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, "DIMMER_BRIGHT", {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -255,7 +262,7 @@ describe("remoteEntityCommandHandler", () => {
       return Promise.resolve();
     });
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const upResult = await handler.handle(entity, "VOCAL_UP", {});
     currentLevel = 2;
     const downResult = await handler.handle(entity, "VOCAL_DOWN", {});
@@ -279,7 +286,7 @@ describe("remoteEntityCommandHandler", () => {
       return Promise.resolve();
     });
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     await handler.handle(entity, "VOCAL_UP", {});
     currentLevel = 0;
     await handler.handle(entity, "VOCAL_DOWN", {});
@@ -293,7 +300,7 @@ describe("remoteEntityCommandHandler", () => {
     try {
       const mock = makeHandler();
       const handler = await createHandler(mock);
-      const entity = { id: REMOTE_ID, attributes: {} };
+      const entity = remoteEntity();
 
       const pending = handler.handle(entity, "VOCAL_UP", {});
       await vi.advanceTimersByTimeAsync(2000);
@@ -311,7 +318,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, "NONEXISTENT_CMD", {});
 
     expect(result).toBe(uc.StatusCodes.NotImplemented);
@@ -321,7 +328,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmd, {});
 
     expect(result).toBe(uc.StatusCodes.BadRequest);
@@ -331,7 +338,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmd, { command: "INPUT_BD" });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -342,7 +349,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmdSequence, {});
 
     expect(result).toBe(uc.StatusCodes.BadRequest);
@@ -352,7 +359,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmdSequence, { sequence: ["INPUT_BD", "DIMMER_BRIGHT"] });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -365,7 +372,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.instance.config.zone = "zone2";
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, "DIMMER_BRIGHT", {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -377,7 +384,7 @@ describe("remoteEntityCommandHandler", () => {
     mock.avrStateApi.isEntityOn.mockReturnValue(true);
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.Toggle, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -389,7 +396,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.On, undefined);
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -400,7 +407,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.VolumeDown, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -411,7 +418,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Mute, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -422,7 +429,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Unmute, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -433,7 +440,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.ChannelUp, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -450,7 +457,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, cmd as uc.MediaPlayerCommands, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -461,7 +468,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Settings, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -475,7 +482,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, cmd as uc.MediaPlayerCommands, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -486,7 +493,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Info, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -497,7 +504,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.PlayPause, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -511,7 +518,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, cmd as uc.MediaPlayerCommands, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -522,7 +529,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -531,14 +538,15 @@ describe("remoteEntityCommandHandler", () => {
 
   it("falls back to volumeScale 100 when not configured", async () => {
     const mock = makeHandler();
-    mock.instance.config.volumeScale = 0;
+    // An invalid stored value (not 80, 100 or "auto").
+    mock.instance.config.volumeScale = 0 as unknown as AvrConfig["volumeScale"];
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("sets volume without doubling when adjustVolumeDispl is false", async () => {
@@ -546,11 +554,11 @@ describe("remoteEntityCommandHandler", () => {
     mock.instance.config.adjustVolumeDispl = false;
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL32");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL32");
   });
 
   it("defaults adjustVolumeDispl to true when not configured", async () => {
@@ -558,11 +566,11 @@ describe("remoteEntityCommandHandler", () => {
     mock.instance.config.adjustVolumeDispl = undefined;
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("defaults volumeDisplay to absolute when not configured", async () => {
@@ -570,18 +578,18 @@ describe("remoteEntityCommandHandler", () => {
     mock.instance.config.volumeDisplay = undefined;
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.Volume, { volume: 50 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
-    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledWith("MVL64");
+    expect(mock.mockEiscp.rawLatest).toHaveBeenCalledWith("MVL64");
   });
 
   it("does nothing for SelectSource without a source", async () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, {});
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -593,7 +601,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: 123 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -605,7 +613,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "raw MVL99" });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -616,7 +624,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: `raw ${"A".repeat(21)}` });
 
     expect(result).toBe(uc.StatusCodes.BadRequest);
@@ -627,7 +635,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "foo@bar" });
 
     expect(result).toBe(uc.StatusCodes.BadRequest);
@@ -638,7 +646,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.MediaPlayerCommands.SelectSource, { source: "somecommand" });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -650,7 +658,7 @@ describe("remoteEntityCommandHandler", () => {
     const { delay } = await import("../src/utils.js");
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmd, { command: "INPUT_BD", repeat: 2, delay: 10 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -662,7 +670,7 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmd, { command: "NONEXISTENT_CMD" });
 
     expect(result).toBe(uc.StatusCodes.NotImplemented);
@@ -673,7 +681,7 @@ describe("remoteEntityCommandHandler", () => {
     const { delay } = await import("../src/utils.js");
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmdSequence, { sequence: ["INPUT_BD", "DIMMER_BRIGHT"], delay: 10 });
 
     expect(result).toBe(uc.StatusCodes.Ok);
@@ -684,9 +692,62 @@ describe("remoteEntityCommandHandler", () => {
     const mock = makeHandler();
     const handler = await createHandler(mock);
 
-    const entity = { id: REMOTE_ID, attributes: {} };
+    const entity = remoteEntity();
     const result = await handler.handle(entity, uc.RemoteCommands.SendCmdSequence, { sequence: ["NONEXISTENT_CMD"] });
 
     expect(result).toBe(uc.StatusCodes.NotImplemented);
+  });
+});
+
+describe("remoteEntityCommandHandler UC command names", () => {
+  it.each([
+    ["CURSOR_UP", "setup up"],
+    ["CURSOR_ENTER", "setup enter"],
+    ["SETTINGS", "setup menu"],
+    ["BACK", "setup exit"],
+    ["MUTE_TOGGLE", "audio-muting toggle"],
+    ["CHANNEL_UP", "preset up"],
+    ["PLAY_PAUSE", "network-usb play"],
+    ["NEXT", "network-usb trup"]
+  ])("executes %s as a simple command", async (name, expected) => {
+    const mock = makeHandler();
+    const handler = await createHandler(mock);
+
+    const result = await handler.handle({ id: REMOTE_ID, attributes: {} } as any, uc.RemoteCommands.SendCmd, { command: name });
+
+    expect(result).toBe(uc.StatusCodes.Ok);
+    expect(mock.mockEiscp.command).toHaveBeenCalledWith(expected);
+  });
+
+  it("executes VOLUME_UP from a button mapping", async () => {
+    const mock = makeHandler();
+    const handler = await createHandler(mock);
+
+    const result = await handler.handle({ id: REMOTE_ID, attributes: {} } as any, "VOLUME_UP");
+
+    expect(result).toBe(uc.StatusCodes.Ok);
+    expect(mock.mockEiscp.rawIfAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  // Existing remote entities keep their originally generated button mapping (lowercase media-player ids).
+  it("still accepts the lowercase media-player ids of older button mappings", async () => {
+    const mock = makeHandler();
+    const handler = await createHandler(mock);
+
+    const result = await handler.handle({ id: REMOTE_ID, attributes: {} } as any, uc.MediaPlayerCommands.CursorDown);
+
+    expect(result).toBe(uc.StatusCodes.Ok);
+    expect(mock.mockEiscp.command).toHaveBeenCalledWith("setup down");
+  });
+
+  it("applies repeat to each command of a sequence", async () => {
+    const mock = makeHandler();
+    const handler = await createHandler(mock);
+
+    const result = await handler.handle({ id: REMOTE_ID, attributes: {} } as any, uc.RemoteCommands.SendCmdSequence, { sequence: ["CURSOR_DOWN", "CURSOR_ENTER"], repeat: 3 } as any);
+
+    expect(result).toBe(uc.StatusCodes.Ok);
+    const sent = mock.mockEiscp.command.mock.calls.map((call: unknown[]) => call[0]);
+    expect(sent).toEqual(["setup down", "setup down", "setup down", "setup enter", "setup enter", "setup enter"]);
   });
 });

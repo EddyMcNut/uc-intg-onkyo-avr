@@ -1,5 +1,5 @@
-import { buildPhysicalAvrId } from "./configManager.js";
-import { findNetServiceByName } from "./avrInfoStore.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import { delay } from "./utils.js";
 import type { EiscpConfig } from "./eiscpTypes.js";
 import { getZonePrefix } from "./zoneMappings.js";
@@ -27,6 +27,7 @@ export interface EiscpCommandWorkflowDependencies {
   getConfig: () => Readonly<EiscpConfig>;
   raw: (command: string) => Promise<void>;
   publishMetadata: (metadata: WorkflowMetadata, command: string) => void;
+  avrContexts: AvrContextRegistry;
 }
 
 export function isTuneInPresetCommand(command: string): boolean {
@@ -69,13 +70,7 @@ export class EiscpCommandWorkflow {
     const menuDelay = config.netMenuDelay ?? 2500;
     const menuPosition = String(config.tuneinPresetPosition ?? 1).padStart(5, "0");
 
-    log.debug(
-      "eiscpCommandWorkflow: TuneIn preset command=%s mode=%s sequence=NTCTOP -> NTCSELECT -> NLSI%s -> NLSI%s",
-      command,
-      config.networkNavigationMode ?? "modern",
-      menuPosition,
-      presetIndex
-    );
+    log.debug("eiscpCommandWorkflow: TuneIn preset command=%s mode=%s sequence=NTCTOP -> NTCSELECT -> NLSI%s -> NLSI%s", command, config.networkNavigationMode ?? "modern", menuPosition, presetIndex);
     this.dependencies.publishMetadata({ artist: `Selecting preset ${preset}...`, album: "please wait" }, command);
     await this.dependencies.raw("NTCTOP");
     await delay(menuDelay);
@@ -91,7 +86,8 @@ export class EiscpCommandWorkflow {
     const menuDelay = config.netMenuDelay ?? 2500;
     const zonePrefix = getZonePrefix("SLI", zone);
     const queryCommand = `${zonePrefix}QSTN`;
-    const directService = config.model && config.host ? findNetServiceByName(buildPhysicalAvrId(config.model, config.host), NSS_SERVICE_NAMES[code] ?? []) : undefined;
+    const directService =
+      config.model && config.host ? this.dependencies.avrContexts.get(buildPhysicalAvrId(config.model, config.host)).avrInfo.findNetServiceByName(NSS_SERVICE_NAMES[code] ?? []) : undefined;
 
     await this.dependencies.raw(`${zonePrefix}2B`);
     await delay(menuDelay);

@@ -1,12 +1,18 @@
 // Focused responsibility: TuneIn service browsing and ingestion
+import { isNetworkServiceDisplayName } from "./networkServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
 import { looksLikeTuneInDirectory, normalizeTuneInLabel, extractTuneInStationKey, parseTuneInXmlItems } from "./tuneInFilters.js";
-import { addTuneInPreset, getTuneInBrowseState, listTuneInPresets, type TuneInPreset, setTuneInBrowseContextState } from "./tuneInBrowserStore.js";
+import type { TuneInPreset } from "./tuneInBrowserStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
+
 import { addTuneInMenuOption, listTuneInMenuOptions, getTuneInMenuBrowseState, setTuneInMenuBrowseContextState, type TuneInMenuOption } from "./tuneInMenuStore.js";
 import { createServiceThumbnails } from "./serviceThumbnails.js";
 import { parseIndexedMenuEntry, getXmlOffset } from "./menuEntryParser.js";
-import { ConfigManager, buildEntityId } from "./configManager.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
+import { canPlaceNlsWindow, type ResolvedMenuOption } from "./menuBrowseState.js";
+import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
+import { pathMediaIdsOf, resolvePathMediaId, segmentsOf, type PathSegment } from "./titlePathIds.js";
 
 const logSource = "tuneInMediaBrowser:";
 const NOW_PLAYING_LABEL = "▶ Now Playing";
@@ -59,19 +65,28 @@ export const TUNEIN_MENU_BACK_ID = "tunein:menu-back";
 const TUNEIN_EXCLUDED_MENU_TITLES = new Set(["search", "login", "logout", "log out", "all stations"]);
 
 export class TuneInMediaBrowser {
+  constructor(
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly configSource: ConfigSource
+  ) {}
+
+  private tuneInPresetsOf(entityId: string) {
+    return this.avrContexts.forEntity(entityId)?.tuneInPresets;
+  }
+
   private getPresetSortOrder(entityId: string): "alphabetical" | "preset-order" {
-    const avr = ConfigManager.get()?.avrs?.find((candidate) => buildEntityId(candidate.model, candidate.ip, candidate.zone) === entityId);
+    const avr = findAvrConfig(this.configSource, entityId);
     const style = String(avr?.tuneinMenuStyle ?? "mypresets-alphabetical").toLowerCase();
     return style === "full" || style === "mypresets-preset-order" || style === "preset-order" ? "preset-order" : "alphabetical";
   }
 
   setBrowseContext(entityId: string, title: string): void {
-    setTuneInBrowseContextState(entityId, title);
-    setTuneInMenuBrowseContextState(entityId, title);
+    this.tuneInPresetsOf(entityId)?.setContext(title);
+    setTuneInMenuBrowseContextState(entityId, title, this.avrContexts);
   }
 
   ingestListEntry(entityId: string, entry: string): void {
-    const state = getTuneInBrowseState(entityId);
+    const state = this.tuneInPresetsOf(entityId)?.state() ?? null;
     if (!state) {
       return;
     }
@@ -92,7 +107,7 @@ export class TuneInMediaBrowser {
     }
 
     // NLS indices are relative to the current window; use the XML list index when it arrives.
-    addTuneInPreset(entityId, title, extractTuneInStationKey(rawTitle), rawTitle, getOrCreateTuneInThumbnail);
+    this.tuneInPresetsOf(entityId)?.add(title, extractTuneInStationKey(rawTitle), rawTitle, getOrCreateTuneInThumbnail);
   }
 
   ingestMenuListEntry(entityId: string, entry: string): void {
@@ -103,23 +118,26 @@ export class TuneInMediaBrowser {
 
     const rawTitle = parsed.rawTitle;
     const title = normalizeTuneInLabel(rawTitle);
-    if (!title || TUNEIN_EXCLUDED_MENU_TITLES.has(title.toLowerCase())) {
+    if (!title) {
       return;
     }
 
     // Selecting TuneIn through the legacy NET menu can emit the intermediate
     // NET service list before the actual TuneIn menu. Do not let those rows
     // replace the TuneIn full-menu entries.
-    const netRootEntries = new Set(["tunein", "spotify", "deezer", "tidal", "amazonmusic", "chromecast built-in", "dts play-fi", "airplay", "alexa", "music server", "usb", "play queue"]);
-    if (netRootEntries.has(title.toLowerCase())) return;
+    if (isNetworkServiceDisplayName(title)) return;
 
-    const cursorOffset = getTuneInMenuBrowseState(entityId)?.nlsCursorOffset ?? 0;
-    const windowStart = Math.max(0, cursorOffset - 9);
-    const absoluteMenuIndex = windowStart + parsed.menuIndex + 1;
+    // Rows of a window whose place in the list is unknown are left to the NLAL pages, which carry their offset.
+    if (!canPlaceNlsWindow(getTuneInMenuBrowseState(entityId, this.avrContexts))) return;
+    const absoluteMenuIndex = parsed.menuIndex + 1;
 
     const isStationLike = title.includes("|") || /\(.+\)/.test(title);
     const isBrowsable = looksLikeTuneInDirectory(title) || !isStationLike;
-    addTuneInMenuOption(entityId, absoluteMenuIndex, title, isBrowsable, getOrCreateTuneInThumbnail);
+    // An excluded row ("All Stations", "Search", …) is kept hidden, as from the XML list, not dropped: the first row
+    // (index 1) starts a fresh list, so dropping it kept the previous list's rows (a country list showed under its
+    // first rows the stations of the list before it, a station at index 1 where "All Stations" is).
+    const hidden = TUNEIN_EXCLUDED_MENU_TITLES.has(title.toLowerCase());
+    addTuneInMenuOption(entityId, absoluteMenuIndex, title, isBrowsable, this.avrContexts, { thumbnailResolver: getOrCreateTuneInThumbnail, hidden });
   }
 
   ingestMenuXmlEntries(entityId: string, xmlPayload: string): void {
@@ -127,7 +145,7 @@ export class TuneInMediaBrowser {
       return;
     }
 
-    const state = getTuneInMenuBrowseState(entityId);
+    const state = getTuneInMenuBrowseState(entityId, this.avrContexts);
     if (state) state.xmlResponseSequence += 1;
     const xmlOffset = getXmlOffset(xmlPayload);
     const xmlItems = parseTuneInXmlItems(xmlPayload);
@@ -139,12 +157,12 @@ export class TuneInMediaBrowser {
       const isStationLike = item.title.includes("|") || /\(.+\)/.test(item.title);
       const isBrowsable = looksLikeTuneInDirectory(item.title, item.iconId) || !isStationLike;
       const hidden = !item.selectable || TUNEIN_EXCLUDED_MENU_TITLES.has(item.title.toLowerCase());
-      addTuneInMenuOption(entityId, menuIndex, item.title, isBrowsable, getOrCreateTuneInThumbnail, hidden, true);
+      addTuneInMenuOption(entityId, menuIndex, item.title, isBrowsable, this.avrContexts, { thumbnailResolver: getOrCreateTuneInThumbnail, hidden, allowWhenFrozen: true });
     }
   }
 
   ingestXmlEntries(entityId: string, xmlPayload: string): void {
-    const state = getTuneInBrowseState(entityId);
+    const state = this.tuneInPresetsOf(entityId)?.state() ?? null;
     if (!state || !xmlPayload) {
       return;
     }
@@ -159,16 +177,16 @@ export class TuneInMediaBrowser {
         continue;
       }
 
-      addTuneInPreset(entityId, item.title, item.stationKey, item.rawLabel, getOrCreateTuneInThumbnail, xmlOffset + i + 1);
+      this.tuneInPresetsOf(entityId)?.add(item.title, item.stationKey, item.rawLabel, getOrCreateTuneInThumbnail, xmlOffset + i + 1);
     }
   }
 
   getPresetCount(entityId: string): number {
-    return listTuneInPresets(entityId).length;
+    return (this.tuneInPresetsOf(entityId)?.list() ?? []).length;
   }
 
   hasPresets(entityId: string): boolean {
-    return listTuneInPresets(entityId).length > 0;
+    return (this.tuneInPresetsOf(entityId)?.list() ?? []).length > 0;
   }
 
   resolvePreset(mediaId?: string, mediaType?: string): TuneInPreset | undefined {
@@ -201,7 +219,7 @@ export class TuneInMediaBrowser {
   }
 
   async browse(entityId: string, options: uc.BrowseOptions): Promise<uc.StatusCodes | uc.BrowseResult> {
-    const tuneInPresets = listTuneInPresets(entityId, this.getPresetSortOrder(entityId));
+    const tuneInPresets = this.tuneInPresetsOf(entityId)?.list(this.getPresetSortOrder(entityId)) ?? [];
     if (!options.media_id || options.media_id === TUNEIN_ROOT_ID) {
       log.info("%s [%s] browsable TuneIn presets: %d", logSource, entityId, tuneInPresets.length);
       return uc.BrowseResult.fromPaging(this.createRootItem(entityId, options.paging), options.paging, tuneInPresets.length);
@@ -216,8 +234,8 @@ export class TuneInMediaBrowser {
   }
 
   async browseMenu(entityId: string, options: uc.BrowseOptions): Promise<uc.StatusCodes | uc.BrowseResult> {
-    const menuOptions = listTuneInMenuOptions(entityId);
-    const showMainMenuShortcut = getTuneInMenuBrowseState(entityId)?.showMainMenuShortcut ?? false;
+    const menuOptions = listTuneInMenuOptions(entityId, this.avrContexts);
+    const showMainMenuShortcut = getTuneInMenuBrowseState(entityId, this.avrContexts)?.showMainMenuShortcut ?? false;
     const totalCount = menuOptions.length + (showMainMenuShortcut ? 2 : 0);
     log.info("%s [%s] browsable TuneIn full menu options: %d", logSource, entityId, menuOptions.length);
     return uc.BrowseResult.fromPaging(this.createMenuRootItem(entityId, options.paging), options.paging, totalCount);
@@ -231,9 +249,34 @@ export class TuneInMediaBrowser {
     return this.isMediaRequest(mediaId, mediaType, TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_TYPE);
   }
 
-  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): TuneInMenuOption | undefined {
+  // Where the AVR is in TuneIn's full menu (for title-path ids); undefined until it has shown a TuneIn list.
+  private trackedPath(entityId: string): readonly PathSegment[] | undefined {
+    return this.avrContexts.forEntity(entityId)?.netPaths.path(TUNEIN_SERVICE_ID);
+  }
+
+  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption<TuneInMenuOption> | undefined {
     if (!mediaId) return undefined;
     if (mediaType !== TUNEIN_MENU_ROOT_TYPE) return undefined;
+
+    const options = listTuneInMenuOptions(entityId, this.avrContexts);
+    const path = this.trackedPath(entityId);
+    const target = resolvePathMediaId(TUNEIN_SERVICE_ID, mediaId, path, options);
+    if (target?.kind === "current") {
+      return { menuIndex: 0, title: target.segment.title, mediaId, isBrowsable: true, segment: target.segment, isCurrentList: true };
+    }
+    if (target) {
+      if (target.mismatch) {
+        log.info(
+          "%s [%s] path id '%s' is not under the tracked path '%s': taking '%s' from the list shown",
+          logSource,
+          entityId,
+          mediaId,
+          (path ?? []).map((p) => p.title).join("/"),
+          target.option.title
+        );
+      }
+      return { ...target.option, segment: target.segment };
+    }
 
     const match = mediaId.match(/^tunein:menu:(\d+):(.+)$/);
     if (!match) return undefined;
@@ -241,13 +284,19 @@ export class TuneInMediaBrowser {
     const menuIndex = parseInt(match[1], 10);
     if (isNaN(menuIndex) || menuIndex < 1) return undefined;
 
-    const title = decodeURIComponent(match[2]);
-    const option = listTuneInMenuOptions(entityId).find((item) => item.menuIndex === menuIndex);
+    let title: string;
+    try {
+      title = decodeURIComponent(match[2]);
+    } catch {
+      return undefined;
+    }
+    const option = options.find((item) => item.menuIndex === menuIndex);
     return {
       menuIndex,
       title,
       mediaId,
-      isBrowsable: option?.isBrowsable ?? looksLikeTuneInDirectory(title)
+      isBrowsable: option?.isBrowsable ?? looksLikeTuneInDirectory(title),
+      segment: option ? segmentsOf(options).get(option) : undefined
     };
   }
 
@@ -264,11 +313,11 @@ export class TuneInMediaBrowser {
     });
   }
 
-  private createMenuItem(option: TuneInMenuOption, nowPlayingStation: string): uc.BrowseMediaItem {
+  private createMenuItem(option: TuneInMenuOption, nowPlayingStation: string, mediaId: string): uc.BrowseMediaItem {
     const lower = nowPlayingStation.toLowerCase();
     const isNowPlaying = lower.length > 0 && option.title.toLowerCase() === lower;
 
-    return new uc.BrowseMediaItem(option.mediaId, option.title, {
+    return new uc.BrowseMediaItem(mediaId, option.title, {
       can_browse: option.isBrowsable,
       can_play: !option.isBrowsable,
       media_class: option.isBrowsable ? uc.KnownMediaClass.Directory : uc.KnownMediaClass.Radio,
@@ -279,8 +328,8 @@ export class TuneInMediaBrowser {
   }
 
   private createRootItem(entityId: string, paging: uc.Paging): uc.BrowseMediaItem {
-    const presets = listTuneInPresets(entityId, this.getPresetSortOrder(entityId));
-    const nowPlayingStation = getTuneInBrowseState(entityId)?.nowPlayingStation ?? "";
+    const presets = this.tuneInPresetsOf(entityId)?.list(this.getPresetSortOrder(entityId)) ?? [];
+    const nowPlayingStation = (this.tuneInPresetsOf(entityId)?.state() ?? null)?.nowPlayingStation ?? "";
     const items = this.slicePagedItems(
       presets.map((preset) => this.createPresetItem(preset, nowPlayingStation)),
       paging
@@ -296,9 +345,11 @@ export class TuneInMediaBrowser {
   }
 
   private createMenuRootItem(entityId: string, paging: uc.Paging): uc.BrowseMediaItem {
-    const options = listTuneInMenuOptions(entityId);
-    const nowPlayingTitle = getTuneInMenuBrowseState(entityId)?.nowPlayingTitle ?? "";
-    const showMainMenuShortcut = getTuneInMenuBrowseState(entityId)?.showMainMenuShortcut ?? false;
+    const options = listTuneInMenuOptions(entityId, this.avrContexts);
+    const nowPlayingTitle = getTuneInMenuBrowseState(entityId, this.avrContexts)?.nowPlayingTitle ?? "";
+    const showMainMenuShortcut = getTuneInMenuBrowseState(entityId, this.avrContexts)?.showMainMenuShortcut ?? false;
+    const pathIds = pathMediaIdsOf(TUNEIN_SERVICE_ID, this.trackedPath(entityId), options);
+    const menuItem = (option: TuneInMenuOption) => this.createMenuItem(option, nowPlayingTitle, pathIds.get(option) ?? option.mediaId);
     const rootItems = showMainMenuShortcut
       ? [
           new uc.BrowseMediaItem(TUNEIN_MENU_ROOT_ID, "TuneIn Main Menu", {
@@ -313,9 +364,9 @@ export class TuneInMediaBrowser {
             media_type: TUNEIN_MENU_ROOT_TYPE,
             thumbnail: createTuneInBackBackdrop()
           }),
-          ...options.map((option) => this.createMenuItem(option, nowPlayingTitle))
+          ...options.map(menuItem)
         ]
-      : options.map((option) => this.createMenuItem(option, nowPlayingTitle));
+      : options.map(menuItem);
 
     const items = this.slicePagedItems(rootItems, paging);
 

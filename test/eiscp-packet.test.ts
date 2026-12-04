@@ -37,3 +37,12 @@ it("extractAllIscpMessages falls back to single-frame extraction for malformed i
   expect(messages.length).toBe(1);
   expect(typeof messages[0] === "string").toBe(true);
 });
+
+it("extracts UTF-8 text as the AVR sends it (not 'RTÉ' as 'RTC')", async () => {
+  const { createEiscpPacket, extractAllIscpMessages, extractIscpMessage } = await import("../src/eiscp-packet.js");
+
+  const packet = createEiscpPacket("NTIRTÉ Radio 1 87.8 | (US News)");
+
+  expect(extractAllIscpMessages(packet)).toEqual(["NTIRTÉ Radio 1 87.8 | (US News)"]);
+  expect(extractIscpMessage(packet)).toBe("NTIRTÉ Radio 1 87.8 | (US News)");
+});

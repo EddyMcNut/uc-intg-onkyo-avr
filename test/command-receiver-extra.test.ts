@@ -1,5 +1,8 @@
+import { testMediaBrowser, testMediaBrowserServices } from "./helpers/mediaBrowserServices.js";
+import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
+import { testConfigStore } from "./helpers/configStore.js";
 
 function makeIntegrationConfig(overrides: Record<string, any> = {}) {
   return {
@@ -19,6 +22,7 @@ function makeEiscpMock() {
 
 function makeAvrStateApiMock(overrides: Record<string, any> = {}) {
   return {
+    getSubSource: vi.fn(() => "unknown"),
     setPowerState: vi.fn(),
     setSource: vi.fn(),
     setVolume: vi.fn(),
@@ -38,7 +42,7 @@ async function makeReceiver(overrides: Record<string, any> = {}) {
   const config = overrides.config ?? makeIntegrationConfig();
   const eiscpMock = overrides.eiscpMock ?? makeEiscpMock();
   const avrStateApiMock = overrides.avrStateApiMock ?? makeAvrStateApiMock();
-  const receiver = new CommandReceiver(driverMock, config, eiscpMock, avrStateApiMock);
+  const receiver = new CommandReceiver(driverMock, config, eiscpMock, avrStateApiMock, testAvrContexts, testMediaBrowser(avrStateApiMock), testConfigStore);
   return { receiver, driverMock, eiscpMock, avrStateApiMock };
 }
 
@@ -49,6 +53,34 @@ describe("handlePreset", () => {
     const handlers = (receiver as any).eventHandlers;
     await handlers.preset(avrUpdates, "entity1", "main");
     expect(receiver.avrPreset).toBe("FM 101.5");
+  });
+
+  // The PRS the AVR reports (also its answer to PRSQSTN) decides the tuner presets selection: the slot is reliable,
+  // the station name is not (the preset "SkyRadio" broadcasting "Sky Xmas").
+  it("selects the option of the reported slot, with its band for a name on two bands, and clears for an empty slot", async () => {
+    const { receiver, driverMock } = await makeReceiver();
+    testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets.set([
+      { slot: 24, name: "SkyRadio", band: "2", freq: "0" },
+      { slot: 22, name: "STRKSTAD", band: "2", freq: "0" },
+      { slot: 40, name: "STRKSTAD", band: "1", freq: "107.20" }
+    ]);
+    const handlers = (receiver as any).eventHandlers;
+    const prs = (slot: number) => ({ command: "preset", argument: slot, zone: "main", iscpCommand: `PRS${slot.toString(16)}`, host: "192.168.2.103", port: 60128, model: "TX-RZ50" });
+    for (const slot of [24, 40, 22, 7]) await handlers.preset(prs(slot), "TX-RZ50 192.168.2.103 main", "main");
+
+    const selections = (driverMock.updateEntityAttributes.mock.calls as any[][]).filter(([id]) => String(id).endsWith("_tuner_presets")).map(([, attrs]) => attrs.current_option);
+    expect(selections).toEqual(["SkyRadio", "STRKSTAD (FM)", "STRKSTAD (DAB)", ""]);
+  });
+
+  it("keeps a slot reported before the preset list arrived, to be named once the list is in", async () => {
+    const { receiver } = await makeReceiver();
+    const store = testAvrContexts.get("TX-RZ50 192.168.2.103").tunerPresets;
+    store.clear();
+    const prs = { command: "preset", argument: 24, zone: "main", iscpCommand: "PRS18", host: "192.168.2.103", port: 60128, model: "TX-RZ50" };
+    await (receiver as any).eventHandlers.preset(prs, "TX-RZ50 192.168.2.103 main", "main");
+
+    store.set([{ slot: 24, name: "SkyRadio", band: "2", freq: "0" }]);
+    expect(store.takeUnresolvedSlotLabel("TX-RZ50 192.168.2.103 main")).toBe("SkyRadio");
   });
 });
 
@@ -116,15 +148,16 @@ describe("handleVolume", () => {
     expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: 25 });
   });
 
-  it("uses relative volume display", async () => {
+  it("relative display: dB on the volume sensor, the media player keeps its 0..100 volume", async () => {
     const { receiver, driverMock } = await makeReceiver({ config: makeIntegrationConfig({ volumeDisplay: "relative" }) });
 
     const avrUpdates = { command: "volume", argument: 50, zone: "main", iscpCommand: "MVL50", host: "1.2.3.4", port: 60128, model: "TX-RZ50" };
     const handlers = (receiver as any).eventHandlers;
     await handlers.volume(avrUpdates, "M 1.2.3.4 main", "main");
 
-    // scaledValue = 25, relative => 25 - 82 = -57
-    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: -57 });
+    // scaledValue = 25, relative => 25 - 82 = -57 dB on the sensor
+    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main", { [uc.MediaPlayerAttributes.Volume]: 25 });
+    expect(driverMock.updateEntityAttributes).toHaveBeenCalledWith("M 1.2.3.4 main_volume_sensor", expect.objectContaining({ [uc.SensorAttributes.Value]: "-57 dB" }));
   });
 
   it("uses -oo dB for relative volume at or below zero", async () => {
@@ -250,7 +283,17 @@ describe("dispatchZoneAgnosticCommand", () => {
     const onAvrInfo = vi.fn();
     const mod = await import("../src/commandReceiver.js");
     const { CommandReceiver } = mod as any;
-    const receiver = new CommandReceiver({ updateEntityAttributes: vi.fn() }, makeIntegrationConfig(), makeEiscpMock(), makeAvrStateApiMock(), "v-test", onAvrInfo);
+    const receiver = new CommandReceiver(
+      { updateEntityAttributes: vi.fn() },
+      makeIntegrationConfig(),
+      makeEiscpMock(),
+      makeAvrStateApiMock(),
+      testAvrContexts,
+      testMediaBrowser(makeAvrStateApiMock()),
+      testConfigStore,
+      "v-test",
+      onAvrInfo
+    );
 
     const avrUpdates = { command: "avr-info", argument: "40", zone: "main", iscpCommand: "NRI", host: "1.2.3.4", port: 60128, model: "TX-RZ50" };
     expect(await receiver.dispatchZoneAgnosticCommand(avrUpdates, "TX-RZ50 1.2.3.4 main", "main")).toBe(true);

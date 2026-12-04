@@ -1,9 +1,11 @@
 import log from "./loggers.js";
 import { delay, toHex } from "./utils.js";
+import { canPlaceNlsWindow } from "./menuBrowseState.js";
 
 export type MenuHarvestState = {
   harvestMode: boolean;
   totalListItemCount: number;
+  nlsCursorOffset?: number;
   nlsLayerNumber: number;
   harvestGeneration?: number;
   xmlResponseSequence?: number;
@@ -38,10 +40,20 @@ export abstract class MenuBrowseHandlerBase {
     const deadline = Date.now() + Math.max(menuDelay * 3, 1800);
     let lastSignature = beforeSignature;
     let changed = false;
+    const header = () => {
+      const state = this.getMenuState(entityId);
+      return { totalListItemCount: state?.totalListItemCount ?? 0, nlsCursorOffset: state?.nlsCursorOffset ?? 0 };
+    };
+    const headerBefore = JSON.stringify(header());
 
     do {
       await delay(tick);
+      // A list whose shown rows cannot be placed (see canPlaceNlsWindow) will not change the menu: its rows come
+      // from the NLAL pages, so there is nothing to wait for. That list is the new one when its header arrived
+      // during the wait, or when no rows are held (the header came first, e.g. Back from the playback screen).
+      const now = header();
       const current = this.buildMenuSignature(entityId);
+      if (!canPlaceNlsWindow(now) && (JSON.stringify(now) !== headerBefore || current === "")) break;
       if (!changed) {
         if (current && current !== lastSignature) {
           changed = true;

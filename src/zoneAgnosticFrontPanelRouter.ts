@@ -1,12 +1,18 @@
+import { PRESET_BAND_FM } from "./avrInfoStore.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { detectServiceFromText } from "./serviceDetector.js";
 import type { AvrStateApi } from "./types.js";
 import type { ZoneAgnosticServiceAdapter } from "./zoneAgnosticServiceAdapters.js";
 import type { ZoneAgnosticMediaStateStore } from "./zoneAgnosticMediaState.js";
 import type { EiscpDriver } from "./eiscp.js";
-import { findTunerPresetByName } from "./tunerPresetStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
+
+// A tuned frequency as the display shows it, e.g. "89.7 FM", "630 AM", "107.20 MHz" (the format of a manually tuned
+// station is assumed: only preset names have been observed on the display).
+export const looksLikeFrequency = (text: string): boolean => /^\s*\d{2,5}(?:[.,]\d+)?\s*(?:MHz|kHz|FM|AM)?\s*$/i.test(text);
 
 type FrontPanelRouterDeps = {
+  avrContexts: AvrContextRegistry;
   driver: uc.IntegrationAPI;
   eiscpInstance: EiscpDriver;
   state: AvrStateApi;
@@ -49,10 +55,14 @@ export class ZoneAgnosticFrontPanelRouter {
           station: frontPanelText,
           artist: `${source.toUpperCase()} Radio`
         });
-        const preset = findTunerPresetByName(physicalAvrId, frontPanelText);
-        this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-          [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
-        });
+        // On a preset the display cycles through RDS text ("STRKSTAD", "  JOUW", "STREEK-", blank), so text that is
+        // no preset name leaves the selection; only a frequency (manual tuning) clears it.
+        const label = this.deps.avrContexts.get(physicalAvrId).tunerPresets.labelForName(frontPanelText, PRESET_BAND_FM);
+        if (label || looksLikeFrequency(frontPanelText)) {
+          this.deps.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
+            [uc.SelectAttributes.CurrentOption]: label ?? ""
+          });
+        }
         await this.deps.renderZoneMedia(zoneEntityId, true);
       }
     }

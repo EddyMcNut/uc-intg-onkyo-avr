@@ -1,16 +1,19 @@
+import type { ConfigStore } from "./configManager.js";
+import type { MediaBrowser } from "./mediaBrowser.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes } from "@unfoldedcircle/integration-api";
-import { IntegrationConfig, buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId, resolveVolumeScale } from "./configManager.js";
+import { IntegrationConfig, buildEntityId, buildPhysicalAvrId, physicalAvrIdFromEntityId } from "./configConstants.js";
+import { volumeReport } from "./volumeConversion.js";
 import { resolveCanonicalInputSource, resolveInputSourceId } from "./inputSourceResolver.js";
-import { findTunerPresetByName, findTunerPresetNameBySlot } from "./tunerPresetStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import { EiscpDriver } from "./eiscp.js";
 import { getCompatibleListeningModes } from "./listeningModeFilters.js";
 import { classifyAudioFormat, formatAudioTypeName } from "./audioFormatClassifier.js";
 import log, { getLogLevel } from "./loggers.js";
 import { ZoneAgnosticUpdateProcessor } from "./zoneAgnosticUpdateProcessor.js";
-import { SENSOR_SUFFIXES } from "./sensorSuffixes.js";
+import { NUMBER_SUFFIX, SELECT_SUFFIXES, SENSOR_SUFFIXES } from "./sensorSuffixes.js";
 import { diracServiceKeyToOption } from "./diracSelect.js";
-import { AV_INFO_REQUERY_DELAY } from "./constants.js";
+import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX, AV_INFO_REQUERY_PLAYBACK_DELAY } from "./constants.js";
 import type { AvrStateApi } from "./types.js";
 import { findLearnedListeningModeName, getLearnedListeningModes, learnListeningMode } from "./learnedListeningModeStore.js";
 import {
@@ -23,6 +26,7 @@ import {
   resolveListeningModes
 } from "./listeningModePreferences.js";
 import { displayInputSourceOption } from "./inputSourcePresentation.js";
+import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, type BluetoothTxSetting } from "./bluetoothTransmitter.js";
 
 const logSource = "commandReceiver:";
 
@@ -53,17 +57,32 @@ export class CommandReceiver {
   private zoneAgnosticProcessor: ZoneAgnosticUpdateProcessor;
   private zoneAgnosticHandlers: Record<string, ZoneAgnosticHandler>;
   private avInfoRequeryTimer: ReturnType<typeof setTimeout> | null = null;
+  // Re-queries scheduled since the last known format, input change, listening-mode change or start of playback.
+  private avInfoRequeryCount = 0;
+  // The last audio input format and NET playback status the AVR reported (see the NST handler).
+  private lastAudioInputValue = "";
+  private lastPlayback = "";
   private onAvrInfo?: (entityId: string) => void;
   private readonly pendingListeningModeCodes = new Map<string, string>();
 
-  constructor(driver: uc.IntegrationAPI, config: IntegrationConfig, eiscpInstance: EiscpDriver, avrStateApi: AvrStateApi, driverVersion: string = "unknown", onAvrInfo?: (entityId: string) => void) {
+  constructor(
+    driver: uc.IntegrationAPI,
+    config: IntegrationConfig,
+    eiscpInstance: EiscpDriver,
+    avrStateApi: AvrStateApi,
+    private readonly avrContexts: AvrContextRegistry,
+    mediaBrowser: MediaBrowser,
+    private readonly configStore: Pick<ConfigStore, "get" | "save">,
+    driverVersion: string = "unknown",
+    onAvrInfo?: (entityId: string) => void
+  ) {
     this.driver = driver;
     this.config = config;
     this.eiscpInstance = eiscpInstance;
     this.avrStateApi = avrStateApi;
     this.driverVersion = driverVersion;
     this.onAvrInfo = onAvrInfo;
-    this.zoneAgnosticProcessor = new ZoneAgnosticUpdateProcessor(driver, config, eiscpInstance, avrStateApi);
+    this.zoneAgnosticProcessor = new ZoneAgnosticUpdateProcessor(driver, config, eiscpInstance, avrStateApi, avrContexts, mediaBrowser.services, configStore);
     this.zoneAgnosticHandlers = {
       IFA: async (avrUpdates, entityId, eventZone) => {
         const argument = avrUpdates.argument as Record<string, string> | undefined;
@@ -82,8 +101,17 @@ export class CommandReceiver {
       NLT: async (avrUpdates, entityId, eventZone) => {
         await this.zoneAgnosticProcessor.handleNlt(entityId, avrUpdates.argument.toString(), eventZone);
       },
-      NST: async (avrUpdates, entityId) => {
-        await this.zoneAgnosticProcessor.handleNst(entityId, avrUpdates.argument.toString());
+      NST: async (avrUpdates, entityId, eventZone) => {
+        const playback = avrUpdates.argument.toString();
+        await this.zoneAgnosticProcessor.handleNst(entityId, playback);
+        // A network service reports the audio input as 'N/A' until its stream plays, and sends no IFA by itself when
+        // it starts (TuneIn: 'N/A' at the input switch, 'NETWORK' ~0.4 s after NST turned to playing). The re-queries
+        // after the switch may be used up by then (a station chosen later), so the start of playback allows new ones.
+        if (playback === "playing" && this.lastPlayback !== "playing" && isTransientAudioFormat(this.lastAudioInputValue)) {
+          this.resetAvInfoRequery();
+          this.maybeScheduleAvInfoRequery(this.lastAudioInputValue, eventZone, AV_INFO_REQUERY_PLAYBACK_DELAY);
+        }
+        this.lastPlayback = playback;
       },
       NLT_CONTEXT: async (avrUpdates, entityId) => {
         await this.zoneAgnosticProcessor.handleNltContext(entityId, avrUpdates.argument.toString());
@@ -132,7 +160,7 @@ export class CommandReceiver {
 
     const audioFormat = formatAudioTypeName(classifyAudioFormat(argument.audioInputValue));
     const source = this.avrStateApi.getSource(entityId) || argument.inputSource;
-    const changed = learnListeningMode(entityId, { code, name: argument.listeningMode, source, audioFormat, inputChannels: argument.inputChannels });
+    const changed = learnListeningMode(this.configStore, entityId, { code, name: argument.listeningMode, source, audioFormat, inputChannels: argument.inputChannels });
     if (changed) {
       log.info("%s [%s] learned listening mode %s = %s for source %s / format %s", logSource, entityId, code, argument.listeningMode, source, audioFormat);
     }
@@ -145,7 +173,7 @@ export class CommandReceiver {
     const selectEntityId = `${zoneEntityId}_listening_mode`;
     const compatibleModes = getCompatibleListeningModes(audioFormatType);
     const source = this.avrStateApi.getSource(zoneEntityId);
-    const learned = getLearnedListeningModes(zoneEntityId, source, audioFormatType, inputChannels);
+    const learned = getLearnedListeningModes(this.configStore, zoneEntityId, source, audioFormatType, inputChannels);
     if (!formatChanged && learned.length === 0) {
       return;
     }
@@ -193,20 +221,24 @@ export class CommandReceiver {
   }
 
   // Schedule a delayed re-query so the sensor reflects the final stable value instead of staying stuck at UNKNOWN. Cancels the timer if a known format arrives before it fires.
-  private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string): void {
-    const lower = audioInputValue.toLowerCase();
-    const isTransient = lower === "unknown" || lower === "n/a" || lower === "---" || lower === "";
-
-    if (!isTransient) {
-      if (this.avInfoRequeryTimer) {
-        clearTimeout(this.avInfoRequeryTimer);
-        this.avInfoRequeryTimer = null;
-      }
+  // At most AV_INFO_REQUERY_MAX in a row: a format that stays transient (a NET source that is not playing) is the
+  // final value. A known format, an input change, a listening-mode change or the start of playback allows new
+  // re-queries.
+  // Only events schedule it (an IFA reply, the start of playback): no timer repeats by itself.
+  private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string, delayMs = AV_INFO_REQUERY_DELAY): void {
+    this.lastAudioInputValue = audioInputValue;
+    if (!isTransientAudioFormat(audioInputValue)) {
+      this.resetAvInfoRequery();
       return;
     }
 
     if (this.avInfoRequeryTimer) {
       clearTimeout(this.avInfoRequeryTimer);
+    } else if (this.avInfoRequeryCount >= AV_INFO_REQUERY_MAX) {
+      log.debug("%s [%s] AV info still '%s' after %d re-queries, not re-querying again", logSource, zone, audioInputValue, AV_INFO_REQUERY_MAX);
+      return;
+    } else {
+      this.avInfoRequeryCount++;
     }
 
     this.avInfoRequeryTimer = setTimeout(async () => {
@@ -218,7 +250,15 @@ export class CommandReceiver {
       } catch (err) {
         log.warn("%s Failed to re-query AV info after transient format: %s", logSource, err);
       }
-    }, AV_INFO_REQUERY_DELAY);
+    }, delayMs);
+  }
+
+  private resetAvInfoRequery(): void {
+    if (this.avInfoRequeryTimer) {
+      clearTimeout(this.avInfoRequeryTimer);
+      this.avInfoRequeryTimer = null;
+    }
+    this.avInfoRequeryCount = 0;
   }
 
   private async dispatchZoneAgnosticCommand(avrUpdates: AvrUpdateEvent, entityId: string, eventZone: string): Promise<boolean> {
@@ -271,20 +311,17 @@ export class CommandReceiver {
 
   private async handleVolume(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
     const eiscpValue = Number(avrUpdates.argument);
-    const volumeScale = resolveVolumeScale(this.config.volumeScale);
-    const adjustVolumeDispl = this.config.adjustVolumeDispl ?? true;
-    const volumeDisplay = String(this.config.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-    const avrDisplayValue = adjustVolumeDispl ? Math.round(eiscpValue / 2) : eiscpValue;
-    const scaledValue = Math.round((avrDisplayValue * 100) / volumeScale);
-    const volumeSensorValue = volumeDisplay === "relative" ? scaledValue - 82 : scaledValue;
+    const { slider, sensor } = volumeReport(eiscpValue, this.config);
 
+    // The media player's volume is always the 0..100 slider position (entity spec: 0..100); "relative" only changes
+    // how the volume sensor shows it.
     this.driver.updateEntityAttributes(entityId, {
-      [uc.MediaPlayerAttributes.Volume]: volumeSensorValue
+      [uc.MediaPlayerAttributes.Volume]: slider
     });
     this.avrStateApi.setVolume(entityId, eiscpValue);
     this.driver.updateEntityAttributes(`${entityId}_volume_sensor`, {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
-      [uc.SensorAttributes.Value]: volumeDisplay === "relative" ? (avrDisplayValue <= 0 ? "-oo dB" : `${volumeSensorValue} dB`) : volumeSensorValue
+      [uc.SensorAttributes.Value]: sensor
     });
   }
 
@@ -298,25 +335,12 @@ export class CommandReceiver {
       return;
     }
     const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    const station = physicalAVR ? findTunerPresetNameBySlot(physicalAVR, avrUpdates.argument) : undefined;
-    if (!station) {
-      this.driver.updateEntityAttributes(`${entityId}_tuner_presets`, {
-        [SelectAttributes.CurrentOption]: ""
-      });
-      return;
-    }
-    log.debug("%s [%s] Tuner preset slot %d is '%s'", logSource, entityId, avrUpdates.argument, station);
-    this.updateTunerPresetSelection(entityId, station);
-  }
-
-  private updateTunerPresetSelection(entityId: string, stationName: string): void {
-    const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    if (!physicalAVR) {
-      return;
-    }
-    const preset = findTunerPresetByName(physicalAVR, stationName);
+    const store = physicalAVR ? this.avrContexts.get(physicalAVR).tunerPresets : undefined;
+    store?.noteReportedSlot(entityId, avrUpdates.argument);
+    const label = store?.labelBySlot(avrUpdates.argument);
+    if (label) log.debug("%s [%s] Tuner preset slot %d is '%s'", logSource, entityId, avrUpdates.argument, label);
     this.driver.updateEntityAttributes(`${entityId}_tuner_presets`, {
-      [SelectAttributes.CurrentOption]: preset?.name ?? ""
+      [SelectAttributes.CurrentOption]: label ?? ""
     });
   }
 
@@ -324,22 +348,26 @@ export class CommandReceiver {
     const aliases = Array.isArray(avrUpdates.argument) ? (avrUpdates.argument as string[]) : [avrUpdates.argument.toString()];
     const displaySource = aliases[0];
     const physicalAvr = physicalAvrIdFromEntityId(entityId);
-    const source = physicalAvr ? resolveCanonicalInputSource(physicalAvr, displaySource) : displaySource;
+    const source = physicalAvr ? resolveCanonicalInputSource(physicalAvr, displaySource, this.avrContexts) : displaySource;
+    const previousSource = this.avrStateApi.getSource(entityId);
     this.avrStateApi.setSource(entityId, source, this.eiscpInstance, eventZone, this.driver);
     this.driver.updateEntityAttributes(entityId, {
       [uc.MediaPlayerAttributes.Source]: displaySource
     });
     log.info("%s [%s] input-selector (source) set to: %s (canonical: %s)", logSource, entityId, displaySource, source);
+    // Only a real input change: the AVR answers its own SLIQSTN with the same input right after an 'N/A', and
+    // resetting then cancelled the re-query just scheduled for it.
+    if (previousSource !== source) this.resetAvInfoRequery();
     const avrConfig = this.config.avrs?.find((avr) => buildPhysicalAvrId(avr.model, avr.ip) === physicalAvr);
     this.driver.updateEntityAttributes(`${entityId}_input_selector`, {
-      [SelectAttributes.CurrentOption]: avrConfig && physicalAvr ? displayInputSourceOption(avrConfig, physicalAvr, displaySource) : displaySource
+      [SelectAttributes.CurrentOption]: avrConfig && physicalAvr ? displayInputSourceOption(avrConfig, physicalAvr, displaySource, this.avrContexts) : displaySource
     });
     this.zoneAgnosticProcessor.resetZone(entityId);
     await this.zoneAgnosticProcessor.renderEntity(entityId);
     // The tuner presets are only queried for the tuner inputs, identified by their input id: the
     // AVR-reported name ("DAB") is not the internal alias ("dab") the command table uses.
     const physicalAVR = physicalAvrIdFromEntityId(entityId);
-    const sourceInputId = physicalAVR ? (resolveInputSourceId(physicalAVR, source) ?? aliases[0]) : aliases[0];
+    const sourceInputId = physicalAVR ? (resolveInputSourceId(physicalAVR, source, this.avrContexts) ?? aliases[0]) : aliases[0];
     if (sourceInputId === "dab" || sourceInputId === "33") {
       await this.eiscpInstance.raw("DSNQSTN");
     } else if (sourceInputId === "fm" || sourceInputId === "24") {
@@ -364,8 +392,13 @@ export class CommandReceiver {
     const configuredCode = this.pendingListeningModeCodes.get(entityId);
     if (configuredCode) {
       listeningMode =
-        findLearnedListeningModeName(buildPhysicalAvrId(avrUpdates.model, avrUpdates.host), configuredCode, this.avrStateApi.getSource(entityId), this.avrStateApi.getAudioFormat(entityId)) ??
-        listeningMode;
+        findLearnedListeningModeName(
+          this.configStore,
+          buildPhysicalAvrId(avrUpdates.model, avrUpdates.host),
+          configuredCode,
+          this.avrStateApi.getSource(entityId),
+          this.avrStateApi.getAudioFormat(entityId)
+        ) ?? listeningMode;
     }
     if (cfgAvr?.listeningModes && configuredCode) {
       const configured = cfgAvr.listeningModes[configuredCode]?.setting;
@@ -379,6 +412,7 @@ export class CommandReceiver {
     this.driver.updateEntityAttributes(`${entityId}_listening_mode`, {
       [SelectAttributes.CurrentOption]: listeningMode
     });
+    this.resetAvInfoRequery();
     log.info("%s [%s] querying AV info after listening-mode update", logSource, entityId);
     this.eiscpInstance.command({ zone: eventZone, command: "audio-information", args: "query" }).catch((err) => {
       log.debug("%s [%s] audio-information query failed: %s", logSource, entityId, err instanceof Error ? err.message : String(err));
@@ -434,12 +468,14 @@ export class CommandReceiver {
         [uc.SensorAttributes.State]: uc.SensorStates.On,
         [uc.SensorAttributes.Value]: String(bass)
       });
+      this.updateNumberEntity(entityId, NUMBER_SUFFIX.bass, Number(bass));
     }
     if (treble !== undefined && treble !== null) {
       this.driver.updateEntityAttributes(`${entityId}_treble_sensor`, {
         [uc.SensorAttributes.State]: uc.SensorStates.On,
         [uc.SensorAttributes.Value]: String(treble)
       });
+      this.updateNumberEntity(entityId, NUMBER_SUFFIX.treble, Number(treble));
     }
     log.info("%s [%s] tone-front bass=%s treble=%s", logSource, entityId, bass, treble);
   }
@@ -451,6 +487,23 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : String(level)
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.vocal, level);
+  }
+
+  // The settable number entity of a value the AVR reported (only present with createNumberEntities; the library skips
+  // entities that are not configured).
+  private updateNumberEntity(entityId: string, suffix: string, value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.driver.updateEntityAttributes(`${entityId}${suffix}`, { [uc.NumberAttributes.State]: uc.NumberStates.On, [uc.NumberAttributes.Value]: value });
+  }
+
+  private async handleBluetoothTx(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
+    const setting = avrUpdates.argument as BluetoothTxSetting;
+    log.info("%s [%s] bluetooth transmitter set to: %s", logSource, entityId, setting);
+    this.avrContexts.forEntity(entityId)?.bluetoothTx.reported(setting);
+    this.driver.updateEntityAttributes(`${entityId}${SELECT_SUFFIXES.bluetoothTx}`, {
+      [SelectAttributes.CurrentOption]: BLUETOOTH_TX_OPTIONS[setting]
+    });
   }
 
   private async handleCenterLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
@@ -460,6 +513,7 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : `${level.toFixed(1)} dB`
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.center, level);
   }
 
   private async handleSubwooferLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
@@ -469,6 +523,7 @@ export class CommandReceiver {
       [uc.SensorAttributes.State]: uc.SensorStates.On,
       [uc.SensorAttributes.Value]: Number.isNaN(level) ? String(avrUpdates.argument) : `${level.toFixed(1)} dB`
     });
+    this.updateNumberEntity(entityId, NUMBER_SUFFIX.subwoofer, level);
   }
 
   private readonly eventHandlers: Record<string, (avrUpdates: AvrUpdateEvent, entityId: string, eventZone: string) => Promise<void>> = {
@@ -483,7 +538,8 @@ export class CommandReceiver {
     "tone-front": (u, e) => this.handleToneFront(u, e),
     vocal: (u, e) => this.handleVocal(u, e),
     "center-temporary-level": (u, e) => this.handleCenterLevel(u, e),
-    "subwoofer-temporary-level": (u, e) => this.handleSubwooferLevel(u, e)
+    "subwoofer-temporary-level": (u, e) => this.handleSubwooferLevel(u, e),
+    [BLUETOOTH_TX_COMMAND]: (u, e) => this.handleBluetoothTx(u, e)
   };
 
   setupEiscpListener() {
@@ -516,9 +572,11 @@ export class CommandReceiver {
 
   // Cleanup method to ensure no orphaned timers leak resources
   public cleanup(): void {
-    if (this.avInfoRequeryTimer) {
-      clearTimeout(this.avInfoRequeryTimer);
-      this.avInfoRequeryTimer = null;
-    }
+    this.resetAvInfoRequery();
   }
+}
+
+// Audio input formats the AVR reports while it has no stable one yet (switching, a NET source not playing).
+function isTransientAudioFormat(value: string): boolean {
+  return ["unknown", "n/a", "---", ""].includes(value.toLowerCase());
 }

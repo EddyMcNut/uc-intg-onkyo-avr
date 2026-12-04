@@ -3,13 +3,15 @@ import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
 import { QUERY_DEFAULT_DELAY, WAIT_FOR_CONNECT_TIMEOUT } from "./constants.js";
+import { BLUETOOTH_TX_COMMAND } from "./bluetoothTransmitter.js";
 
 const logSource = "avrStateQuery:";
 
 // ms — minimum time between queries for the same entity
 const QUERY_TTL = WAIT_FOR_CONNECT_TIMEOUT;
 
-class AvrStateQueryService {
+// One instance per driver (owned by Driver and passed to SubscriptionHandler), so the debounce state is not global.
+export class AvrStateQueryService {
   private readonly lastQueries: Map<string, number> = new Map();
 
   // Returns true when enough time has passed since the last query for this entity.
@@ -27,6 +29,11 @@ class AvrStateQueryService {
   // Record that the given entity was just queried.
   recordQuery(entityId: string): void {
     this.lastQueries.set(entityId, Date.now());
+  }
+
+  // Forget the last query of the given entity, so the next one is not skipped as redundant.
+  forgetQuery(entityId: string): void {
+    this.lastQueries.delete(entityId);
   }
 
   // Record multiple queries at once (used by batch operations).
@@ -72,11 +79,12 @@ class AvrStateQueryService {
       await eiscpInstance.command({ zone, command: "subwoofer-temporary-level", args: "query" });
       await delay(threshold);
       await eiscpInstance.command({ zone, command: "dirac", args: "query" });
+      if (zone === "main") {
+        await delay(threshold);
+        await eiscpInstance.command({ zone, command: BLUETOOTH_TX_COMMAND, args: "query" });
+      }
     } catch (err) {
       log.warn(`${logSource} [%s] Failed to query AVR state (%s):`, entityId, context, err);
     }
   }
 }
-
-// Singleton instance shared by all callers.
-export const avrStateQueryService = new AvrStateQueryService();

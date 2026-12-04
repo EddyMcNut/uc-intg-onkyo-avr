@@ -3,17 +3,20 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { RemoteCommands, RemoteAttributes, RemoteStates } from "@unfoldedcircle/integration-api";
 import { IPhysicalConnectionLookup, IAvrInstanceLookup, AvrStateApi, ICommandReceiver } from "./types.js";
-import { buildPhysicalAvrId, resolveVolumeScale } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
+import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
 import { ensureEiscpConnected, delay, toHex } from "./utils.js";
-import { ZONE_VOLUME_PREFIX, ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
+import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
 import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
-import { REPORTED_INPUT_COMMAND_PREFIX } from "./remoteEntity.js";
+import { REPORTED_INPUT_COMMAND_PREFIX, UC_REMOTE_COMMANDS } from "./remoteEntity.js";
 import { findAvrSourceId } from "./avrSourceCatalog.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import { REMOTE_SUFFIX } from "./sensorSuffixes.js";
 import log from "./loggers.js";
 import { EiscpDriver } from "./eiscp.js";
-import { AvrConfig } from "./configManager.js";
+import { AvrConfig } from "./configConstants.js";
+import { sendBluetoothTxSimpleCommand } from "./bluetoothTransmitter.js";
 
 const logSource = "remoteEntityCommandHandler:";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
@@ -31,10 +34,12 @@ export class remoteEntityCommandHandler {
     private readonly driver: uc.IntegrationAPI,
     private readonly connectionManager: IPhysicalConnectionLookup,
     private readonly avrInstanceManager: IAvrInstanceLookup,
-    private readonly avrStateApi: AvrStateApi
+    private readonly avrStateApi: AvrStateApi,
+    private readonly avrContexts: AvrContextRegistry
   ) {}
 
-  public async handle(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
+  // send_cmd_sequence carries its commands as a string array, so the params can hold string[] values.
+  public async handle(entity: uc.Entity, cmdId: string, params?: RemoteParams): Promise<uc.StatusCodes> {
     const avrEntry = entity.id.replace(REMOTE_SUFFIX, "");
     const instance = this.avrInstanceManager.get(avrEntry);
 
@@ -88,9 +93,31 @@ export class remoteEntityCommandHandler {
       return uc.StatusCodes.BadRequest;
     }
 
-    const repeat = params && "repeat" in params ? Math.max(1, Number(params.repeat) || 1) : 1;
-    const delayMs = params && "delay" in params ? Math.max(0, Number(params.delay) || 0) : 0;
+    return this.sendRepeated(entity, eiscp, commandReceiver, cfg, avrEntry, command, params, this.parseRepeat(params), this.parseDelay(params));
+  }
 
+  // `repeat` defaults to 1. Without an explicit `delay`, no extra wait is added: the EiscpDriver send queue already
+  // waits `sendDelay` (the queue threshold) after every command, which paces repeats for the AVR.
+  // `hold` is accepted but has no meaning for ISCP commands.
+  private parseRepeat(params: RemoteParams): number {
+    return params && "repeat" in params ? Math.max(1, Number(params.repeat) || 1) : 1;
+  }
+
+  private parseDelay(params: RemoteParams): number {
+    return params && "delay" in params ? Math.max(0, Number(params.delay) || 0) : 0;
+  }
+
+  private async sendRepeated(
+    entity: uc.Entity,
+    eiscp: EiscpDriver,
+    commandReceiver: ICommandReceiver | undefined,
+    cfg: AvrConfig,
+    avrEntry: string,
+    command: string,
+    params: RemoteParams,
+    repeat: number,
+    delayMs: number
+  ): Promise<uc.StatusCodes> {
     for (let i = 0; i < repeat; i++) {
       const status = await this.handleCommand(entity, eiscp, commandReceiver, cfg, avrEntry, command, params);
       if (status !== uc.StatusCodes.Ok) return status;
@@ -113,10 +140,12 @@ export class remoteEntityCommandHandler {
       return uc.StatusCodes.BadRequest;
     }
 
-    const delayMs = params && "delay" in params ? Math.max(0, Number(params.delay) || 0) : 0;
+    // UC spec: `repeat` applies to each command in the sequence, `delay` is used between all commands.
+    const repeat = this.parseRepeat(params);
+    const delayMs = this.parseDelay(params);
 
     for (const command of sequence) {
-      const status = await this.handleCommand(entity, eiscp, commandReceiver, cfg, avrEntry, command, params);
+      const status = await this.sendRepeated(entity, eiscp, commandReceiver, cfg, avrEntry, command, params, repeat, delayMs);
       if (status !== uc.StatusCodes.Ok) return status;
       if (delayMs > 0) await delay(delayMs);
     }
@@ -146,12 +175,15 @@ export class remoteEntityCommandHandler {
   ): Promise<uc.StatusCodes> {
     const zone = cfg.zone;
     const zonePrefix = (cmd: string): string => this.zonePrefixed(zone, cmd);
+    // UC-named simple commands (CURSOR_UP, VOLUME_UP, ...) map onto the media-player command they perform.
+    // Lowercase media-player ids from older button mappings and UI pages still work unchanged.
+    cmdId = UC_REMOTE_COMMANDS[cmdId] ?? cmdId;
 
     if (cmdId.startsWith(REPORTED_INPUT_COMMAND_PREFIX)) {
       try {
         const source = decodeURIComponent(cmdId.substring(REPORTED_INPUT_COMMAND_PREFIX.length));
         const physicalAvrId = buildPhysicalAvrId(cfg.model, cfg.ip);
-        if (!findAvrSourceId(physicalAvrId, source)) return uc.StatusCodes.BadRequest;
+        if (!findAvrSourceId(physicalAvrId, source, this.avrContexts)) return uc.StatusCodes.BadRequest;
         return this.selectSource(eiscp, zone, zonePrefix, { source }, physicalAvrId);
       } catch {
         return uc.StatusCodes.BadRequest;
@@ -237,17 +269,11 @@ export class remoteEntityCommandHandler {
 
   private async setVolume(eiscp: EiscpDriver, cfg: AvrConfig, params: RemoteParams): Promise<uc.StatusCodes> {
     if (params?.volume === undefined) return uc.StatusCodes.Ok;
-    const volumeDisplay = String(cfg.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-    if (volumeDisplay !== "absolute") {
+    if (isRelativeVolumeDisplay(cfg)) {
       log.debug("%s volume set to relative so slider is ignored.", logSource);
       return uc.StatusCodes.Ok;
     }
-    const sliderValue = Math.max(0, Math.min(100, Number(params.volume)));
-    const volumeScale = resolveVolumeScale(cfg.volumeScale);
-    const adjustVolumeDispl = cfg.adjustVolumeDispl ?? true;
-    const avrDisplayValue = Math.round((sliderValue * volumeScale) / 100);
-    const eiscpValue = adjustVolumeDispl ? avrDisplayValue * 2 : avrDisplayValue;
-    await eiscp.rawIfAvailable(`${ZONE_VOLUME_PREFIX[cfg.zone]}${toHex(eiscpValue, 2)}`);
+    await eiscp.rawLatest(absoluteVolumeCommand(cfg.zone, Number(params.volume), cfg));
     return uc.StatusCodes.Ok;
   }
 
@@ -278,7 +304,7 @@ export class remoteEntityCommandHandler {
       return uc.StatusCodes.BadRequest;
     }
 
-    const reportedInputId = physicalAvrId ? findAvrSourceId(physicalAvrId, request) : undefined;
+    const reportedInputId = physicalAvrId ? findAvrSourceId(physicalAvrId, request, this.avrContexts) : undefined;
     if (request.startsWith("multi-zone")) {
       await eiscp.command(request);
     } else if (reportedInputId) {
@@ -297,6 +323,8 @@ export class remoteEntityCommandHandler {
       log.warn("%s [%s] Unknown command: %s", logSource, entity.id, cmdId);
       return uc.StatusCodes.NotImplemented;
     }
+    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entity.id.replace(REMOTE_SUFFIX, ""), eiscp, this.avrContexts);
+    if (bluetoothTx !== undefined) return bluetoothTx;
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s [%s] executing simple command '%s' → %s", logSource, entity.id, cmdId, zonePrefixed);
@@ -346,8 +374,6 @@ export class remoteEntityCommandHandler {
   }
 
   private updateState(entity: uc.Entity, state: uc.RemoteStates): void {
-    if (typeof this.driver.updateEntityAttributes === "function") {
-      this.driver.updateEntityAttributes(entity.id, { [RemoteAttributes.State]: state });
-    }
+    this.driver.updateEntityAttributes(entity.id, { [RemoteAttributes.State]: state });
   }
 }

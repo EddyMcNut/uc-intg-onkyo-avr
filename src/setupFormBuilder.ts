@@ -10,10 +10,76 @@ import {
   normalizeListeningModeSetting
 } from "./listeningModePreferences.js";
 import { DONT_INCLUDE_INPUT_SOURCE, getAliasesForReportedInput, getKnownInputSources, DISCOVERED_INPUT_SOURCE, DISCOVER_INPUT_SOURCE } from "./inputSourcePreferences.js";
-import { NETWORK_INPUT_MARKERS } from "./configConstants.js";
+import { ENTITY_OPTION_KEYS, NETWORK_INPUT_MARKERS, type EntityOptionKey } from "./configConstants.js";
 import { SETUP_SELECTION_PAGE_SIZE } from "./inputSourcePresentation.js";
 
 type FormSetting = { id: string; [key: string]: object | string };
+
+// The setup form's texts of each entity option (see ENTITY_OPTIONS in configConstants.ts). A Record over every option
+// key, so a new option does not compile without its field.
+const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: { id: string; label: string }[]; description?: string }> = {
+  createRemoteEntity: {
+    label: "Create remote entity?",
+    items: [
+      { id: "false", label: "No" },
+      { id: "true", label: "Yes (default)" }
+    ],
+    description: "Creates a remote entity with physical button mapping and a command page to send AVR commands, e.g. power, volume, mute, navigation, input and sleep timers."
+  },
+  createSensors: {
+    label: "Create sensor entities?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ]
+  },
+  createTunerPresets: {
+    label: "Create Tuner Presets select entity?",
+    items: [
+      { id: "alphabetical", label: "Yes, sort A–Z (default)" },
+      { id: "preset-order", label: "Yes, preset order" },
+      { id: "none", label: "No" }
+    ],
+    description:
+      "Creates a select entity listing the DAB/FM stations your AVR reports. Selecting a station recalls that preset. Needs an AVR that reports its presets; the entity stays empty otherwise."
+  },
+  createDiracSelectEntity: {
+    label: "Create Dirac select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a select entity with fixed options Off, Slot 1, Slot 2, Slot 3 to switch Dirac room correction."
+  },
+  createBluetoothTxSelectEntity: {
+    label: "Create Bluetooth transmitter select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description:
+      "Creates a select entity with the options Off, On (Tx) and On (Main + Tx) for the AVR's Bluetooth transmitter. The AVR does not report a change by itself: after a change the select follows once the AVR confirmed it, usually within a second."
+  },
+  createNumberEntities: {
+    label: "Create number entities?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description:
+      "Creates settable entities (slider or −/+) for bass, treble, vocal level, and the temporary center and subwoofer levels, next to the existing sensors. Needs Remote firmware 2.13.0 or newer."
+  }
+};
+
+function entityOptionField(key: EntityOptionKey, values: ParsedManualConfig): FormSetting {
+  const field = ENTITY_OPTION_FIELDS[key];
+  return {
+    id: key,
+    label: { en: field.label },
+    field: { dropdown: { value: String(values[`${key}Value`]), items: field.items.map((item) => ({ id: item.id, label: { en: item.label } })) } },
+    ...(field.description ? { description: { en: field.description } } : {})
+  };
+}
 
 export class SetupFormBuilder {
   buildManualConfigForm(values: ParsedManualConfig): uc.RequestUserInput {
@@ -49,8 +115,8 @@ export class SetupFormBuilder {
   }
 
   buildManualConfigPage3(values: ParsedManualConfig): uc.RequestUserInput {
-    const ids = ["createRemoteEntity", "createSensors", "createTunerPresets", "createDiracSelectEntity", "logLevel"];
-    return this.buildManualConfigFormPage(values, "Manual configuration (3/4)", ids);
+    const ids = [...ENTITY_OPTION_KEYS, "logLevel"];
+    return this.buildManualConfigFormPage(values, "Manual configuration (3/3)", ids);
   }
 
   buildInputSourcePage(values: ParsedManualConfig, page: number, total: number): uc.RequestUserInput {
@@ -286,64 +352,7 @@ export class SetupFormBuilder {
           }
         }
       },
-      {
-        id: "createRemoteEntity",
-        label: { en: "Create remote entity?" },
-        field: {
-          dropdown: {
-            value: String(values.createRemoteEntityValue),
-            items: [
-              { id: "false", label: { en: "No" } },
-              { id: "true", label: { en: "Yes (default)" } }
-            ]
-          }
-        },
-        description: { en: "Creates a remote entity with physical button mapping and a command page to send AVR commands, e.g. power, volume, mute, navigation, input and sleep timers." }
-      },
-      {
-        id: "createSensors",
-        label: { en: "Create sensor entities?" },
-        field: {
-          dropdown: {
-            value: String(values.createSensorsValue),
-            items: [
-              { id: "true", label: { en: "Yes (default)" } },
-              { id: "false", label: { en: "No" } }
-            ]
-          }
-        }
-      },
-      {
-        id: "createTunerPresets",
-        label: { en: "Create Tuner Presets select entity?" },
-        field: {
-          dropdown: {
-            value: String(values.createTunerPresetsValue),
-            items: [
-              { id: "alphabetical", label: { en: "Yes, sort A–Z (default)" } },
-              { id: "preset-order", label: { en: "Yes, preset order" } },
-              { id: "none", label: { en: "No" } }
-            ]
-          }
-        },
-        description: {
-          en: "Creates a select entity listing the DAB/FM stations your AVR reports. Selecting a station recalls that preset. Needs an AVR that reports its presets; the entity stays empty otherwise."
-        }
-      },
-      {
-        id: "createDiracSelectEntity",
-        label: { en: "Create Dirac select entity?" },
-        field: {
-          dropdown: {
-            value: String(values.createDiracSelectEntityValue),
-            items: [
-              { id: "true", label: { en: "Yes (default)" } },
-              { id: "false", label: { en: "No" } }
-            ]
-          }
-        },
-        description: { en: "Creates a select entity with fixed options Off, Slot 1, Slot 2, Slot 3 to switch Dirac room correction." }
-      },
+      ...ENTITY_OPTION_KEYS.map((key) => entityOptionField(key, values)),
       {
         id: "logLevel",
         label: { en: "Log level" },

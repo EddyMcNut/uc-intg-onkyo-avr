@@ -1,9 +1,9 @@
 /*jslint node:true nomen:true*/
 "use strict";
 import log from "./loggers.js";
-import { IntegrationConfig, AvrConfig, buildPhysicalAvrId, buildEntityId } from "./configManager.js";
+import { IntegrationConfig, AvrConfig, buildPhysicalAvrId, buildEntityId } from "./configConstants.js";
 import ConnectionManager from "./connectionManager.js";
-import { DEFAULT_QUEUE_THRESHOLD } from "./configManager.js";
+import { DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import { delay } from "./utils.js";
 
 const logSource = "connectCoordinator:";
@@ -64,6 +64,7 @@ export default class ConnectCoordinator {
     this.createAvrSpecificConfig = createAvrSpecificConfig ?? ((c) => ({ ...c, queueThreshold: c.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD }) as IntegrationConfig);
   }
 
+  // Drop the connections and zone instances that `config` no longer has. Returns the zone entity ids removed.
   reconcile(config: IntegrationConfig): string[] {
     const desiredPhysicalAvrs = new Set(config.avrs?.map((avr) => buildPhysicalAvrId(avr.model, avr.ip)) ?? []);
     this.connectionManager.reconcilePhysicalConnections([...desiredPhysicalAvrs]);

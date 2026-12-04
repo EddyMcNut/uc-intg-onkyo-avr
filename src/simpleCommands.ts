@@ -85,6 +85,7 @@ const COMMAND_DEFS: SimpleCommandDef[] = [
   { command: "auto-power-down", prefix: "AUTO_POWER_DOWN" },
   { command: "av-sync", prefix: "AV_SYNC" },
   { command: "bluetooth-setting", prefix: "BLUETOOTH_SETTING" },
+  { command: "bluetooth-transmitter", prefix: "BLUETOOTH_TX" },
   { command: "center-temporary-level", prefix: "CENTER_TEMP_LEVEL" },
   { command: "cinema-filter", prefix: "CINEMA_FILTER" },
   { command: "dimmer-level", prefix: "DIMMER" },
@@ -133,9 +134,6 @@ export const ALL_SIMPLE_COMMANDS = Object.keys(SIMPLE_COMMANDS_MAP);
 
 // AVR-discovered listening names are context-dependent, so they are intentionally not
 // exposed as simple commands. Stable integration aliases are generated from COMMAND_DEFS.
-export function addListeningModeSimpleCommands(_modes: Record<string, { name: string; setting: string }> | undefined): void {
-  // Kept as a lifecycle hook for callers; there is nothing to add dynamically.
-}
 
 export function logGeneratedCount(): void {
   log.info("%s generated %d simple commands", logSource, ALL_SIMPLE_COMMANDS.length);

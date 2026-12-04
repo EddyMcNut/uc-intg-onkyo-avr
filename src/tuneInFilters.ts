@@ -1,11 +1,17 @@
-import { NETWORK_SERVICES } from "./constants.js";
+import { isNetworkServiceDisplayName } from "./networkServices.js";
 
+// TuneIn titles come as "<frequency> | <name (genre)>" ("828 | 4EVER49 Radio (Adult Hits)") and as "<name> |
+// (<genre>)" ("103.2 Dublin City FM | (Adult Hits)"). Drop the part before "|" only when it is a frequency;
+// otherwise keep the name: "<name> (<genre>)".
 export function normalizeTuneInLabel(label: string): string {
   const pipeIndex = label.indexOf("|");
   if (pipeIndex === -1) {
     return label.trim();
   }
-  return label.substring(pipeIndex + 1).trim();
+  const before = label.substring(0, pipeIndex).trim();
+  const after = label.substring(pipeIndex + 1).trim();
+  if (!before || /^\d+(?:[.,]\d+)?$/.test(before)) return after;
+  return after ? `${before} ${after}` : before;
 }
 
 // Returns the part before the first "|", or the full string if there is no pipe. Used to match NTI station names against preset entries.
@@ -18,13 +24,12 @@ export function extractTuneInStationKey(label: string): string {
 export function looksLikeTuneInDirectory(title: string, iconId?: string): boolean {
   const normalized = title.trim().toLowerCase();
   const normalizedIconId = (iconId || "").trim().toUpperCase();
-  const knownServiceNames = NETWORK_SERVICES.map((service) => service.toLowerCase());
 
   if (["29", "2A", "2B", "2C", "38", "3A", "3B", "3C", "3D", "43", "44"].includes(normalizedIconId)) {
     return true;
   }
 
-  if (knownServiceNames.includes(normalized)) {
+  if (isNetworkServiceDisplayName(normalized)) {
     return true;
   }
 

@@ -1,8 +1,11 @@
+import type { AvrContextRegistry } from "./avrContext.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
 import { createServiceThumbnails } from "./serviceThumbnails.js";
 import { parseIndexedMenuEntry, getXmlOffset, parseXmlItems } from "./menuEntryParser.js";
-import { type MenuBrowseOption } from "./menuBrowseState.js";
+import { canPlaceNlsWindow, type MenuBrowseOption, type ResolvedMenuOption } from "./menuBrowseState.js";
+import { isBrowseServiceId } from "./browseServiceContract.js";
+import { pathMediaIdsOf, resolvePathMediaId, segmentsOf, type PathSegment } from "./titlePathIds.js";
 import { type MenuBrowseStore } from "./menuBrowseStore.js";
 
 const NOW_PLAYING_LABEL = "▶ Now Playing";
@@ -64,7 +67,7 @@ export type MediaBrowserApi = {
   ingestXmlEntries(entityId: string, xmlPayload: string): void;
   ingestListEntry(entityId: string, entry: string): void;
   browse(entityId: string, options: uc.BrowseOptions): Promise<uc.StatusCodes | uc.BrowseResult>;
-  resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined;
+  resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined;
   isMainMenuRequest(mediaId?: string, mediaType?: string): boolean;
   isBackRequest(mediaId?: string, mediaType?: string): boolean;
 };
@@ -81,7 +84,7 @@ function createExcludedTitleChecker(excludedPrefixes: string[]): (title: string)
   };
 }
 
-export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseStore): MediaBrowserApi {
+export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseStore, contexts: AvrContextRegistry): MediaBrowserApi {
   const logSource = `${cfg.providerLabel.toLowerCase().replace(/\s+/g, "")}MediaBrowser:`;
   const isExcludedTitle = createExcludedTitleChecker(cfg.excludedPrefixes);
 
@@ -91,18 +94,24 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
 
   function ingestXmlEntries(entityId: string, xmlPayload: string): void {
     if (!xmlPayload) return;
-    const browseState = store.getBrowseState(entityId);
+    const browseState = store.getBrowseState(entityId, contexts);
     if (browseState) browseState.xmlResponseSequence += 1;
     const xmlOffset = getXmlOffset(xmlPayload);
     const xmlItems = parseXmlItems(xmlPayload);
     for (let i = 0; i < xmlItems.length; i++) {
       const item = xmlItems[i];
-      if (!item.title || !item.selectable) continue;
-      if (isExcludedTitle(item.title)) continue;
       const menuIndex = xmlOffset + i + 1;
+      if (!item.title || !item.selectable || isExcludedTitle(item.title)) {
+        browseState?.skippedMenuIndexes.add(menuIndex);
+        continue;
+      }
       // XML responses are explicit browse results. They must still populate
       // later pages after playback has frozen the now-playing decoration.
-      store.addMenuOption(entityId, menuIndex, item.title, getOrCreateThumbnail, item.iconType === "M" ? false : undefined, true);
+      store.addMenuOption(entityId, menuIndex, item.title, contexts, {
+        thumbnailResolver: getOrCreateThumbnail,
+        isBrowsable: item.iconType === "M" ? false : undefined,
+        allowWhenFrozen: true
+      });
     }
   }
 
@@ -117,26 +126,51 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
       return;
     }
 
+    const browseState = store.getBrowseState(entityId, contexts);
+    // Rows of a window whose place in the list is unknown are left to the NLAL pages, which carry their offset.
+    if (!canPlaceNlsWindow(browseState)) return;
+    const absoluteMenuIndex = parsed.menuIndex + 1;
     if (isExcludedTitle(title)) {
+      browseState?.skippedMenuIndexes.add(absoluteMenuIndex);
       return;
     }
-
-    const browseState = store.getBrowseState(entityId);
-    const cursorOffset = browseState?.nlsCursorOffset ?? 0;
-    const windowStart = Math.max(0, cursorOffset - 9);
-    const absoluteMenuIndex = windowStart + parsed.menuIndex + 1;
     // Legacy NLS can arrive as several ten-line windows, each restarting at
     // U0. Do not clear the accumulated list when a later window starts.
-    store.addMenuOption(entityId, absoluteMenuIndex, title, getOrCreateThumbnail, undefined, false, false);
+    store.addMenuOption(entityId, absoluteMenuIndex, title, contexts, { thumbnailResolver: getOrCreateThumbnail, clearOnLowIndex: false });
   }
 
-  function resolveMenuOption(mediaId?: string, mediaType?: string): MenuBrowseOption | undefined {
+  // Where the AVR is in this service's menu (for title-path ids); undefined until it has shown a list of it.
+  function trackedPath(entityId: string): readonly PathSegment[] | undefined {
+    return isBrowseServiceId(cfg.mediaIdPrefix) ? contexts.forEntity(entityId)?.netPaths.path(cfg.mediaIdPrefix) : undefined;
+  }
+
+  function resolveMenuOption(entityId: string, mediaId?: string, mediaType?: string): ResolvedMenuOption | undefined {
     if (!mediaId) {
       return undefined;
     }
 
     if (mediaType !== undefined && mediaType !== cfg.rootType) {
       return undefined;
+    }
+
+    const options = store.listOptions(entityId, contexts);
+    const path = trackedPath(entityId);
+    const target = resolvePathMediaId(cfg.mediaIdPrefix, mediaId, path, options);
+    if (target?.kind === "current") {
+      return { menuIndex: 0, title: target.segment.title, mediaId, isBrowsable: true, segment: target.segment, isCurrentList: true };
+    }
+    if (target) {
+      if (target.mismatch) {
+        log.info(
+          "%s [%s] path id '%s' is not under the tracked path '%s': taking '%s' from the list shown",
+          logSource,
+          entityId,
+          mediaId,
+          (path ?? []).map((p) => p.title).join("/"),
+          target.option.title
+        );
+      }
+      return { ...target.option, segment: target.segment };
     }
 
     const match = mediaId.match(new RegExp(`^${cfg.mediaIdPrefixRegex}:menu:(\\d+)(?::(.+))?$`));
@@ -159,11 +193,13 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     }
 
     const title = decodedTitle || `Menu ${menuIndex}`;
+    const listed = options.find((item) => item.menuIndex === menuIndex);
     return {
       menuIndex,
       title,
       mediaId,
-      isBrowsable: !cfg.isTrackTitle(title)
+      isBrowsable: !cfg.isTrackTitle(title),
+      segment: listed ? segmentsOf(options).get(listed) : undefined
     };
   }
 
@@ -176,12 +212,14 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
   }
 
   async function browse(entityId: string, options: uc.BrowseOptions): Promise<uc.StatusCodes | uc.BrowseResult> {
-    const menuOptions = store.listOptions(entityId);
-    const browseState = store.getBrowseState(entityId);
+    const menuOptions = store.listOptions(entityId, contexts);
+    const browseState = store.getBrowseState(entityId, contexts);
     // NLT reports the complete AVR list size before NLAL pages arrive. Expose
     // that total to the remote so it requests subsequent pages instead of
     // treating the currently-ingested first page as the end of the list.
-    const listedTotal = Math.max(menuOptions.length, browseState?.totalListItemCount ?? 0);
+    // Items the browser leaves out (e.g. "Search") are not in the count (otherwise a server list of 5 shown items
+    // reported a count of 6).
+    const listedTotal = Math.max(menuOptions.length, (browseState?.totalListItemCount ?? 0) - (browseState?.skippedMenuIndexes.size ?? 0));
     const showNavigationShortcuts = (browseState?.showMainMenuShortcut ?? false) || (browseState?.nowPlayingTitle ?? "").length > 0 || (browseState?.browseListFrozen ?? false);
     const totalCount = listedTotal + (showNavigationShortcuts ? 2 : 0);
     log.info("%s [%s] browse page=%d offset=%d limit=%d loaded=%d total=%d", logSource, entityId, options.paging.page, options.paging.offset, options.paging.limit, menuOptions.length, totalCount);
@@ -190,7 +228,7 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
       return uc.BrowseResult.fromPaging(createRootItem(entityId, options.paging), options.paging, totalCount);
     }
 
-    const option = resolveMenuOption(options.media_id, options.media_type);
+    const option = resolveMenuOption(entityId, options.media_id, options.media_type);
     if (!option) {
       return uc.StatusCodes.NotFound;
     }
@@ -198,10 +236,10 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
     return uc.BrowseResult.fromPaging(createRootItem(entityId, options.paging), options.paging, totalCount);
   }
 
-  function createMenuItem(option: MenuBrowseOption, nowPlayingTitle: string): uc.BrowseMediaItem {
+  function createMenuItem(option: MenuBrowseOption, nowPlayingTitle: string, mediaId: string): uc.BrowseMediaItem {
     const isNowPlaying = !option.isBrowsable && nowPlayingTitle.length > 0 && cfg.titlesMatch(option.title, nowPlayingTitle);
 
-    return new uc.BrowseMediaItem(option.mediaId, option.title, {
+    return new uc.BrowseMediaItem(mediaId, option.title, {
       can_browse: option.isBrowsable,
       can_play: !option.isBrowsable,
       media_class: option.isBrowsable ? uc.KnownMediaClass.Directory : uc.KnownMediaClass.Track,
@@ -230,17 +268,17 @@ export function createMediaBrowser(cfg: MediaBrowserConfig, store: MenuBrowseSto
   }
 
   function createRootItem(entityId: string, paging: uc.Paging): uc.BrowseMediaItem {
-    const options = store.listOptions(entityId);
-    const browseState = store.getBrowseState(entityId);
+    const options = store.listOptions(entityId, contexts);
+    const browseState = store.getBrowseState(entityId, contexts);
     const nowPlayingTitle = browseState?.nowPlayingTitle ?? "";
     // Returning to the browser after playback may recreate the browse context
     // and clear the transient shortcut flag. An active now-playing title is
     // enough evidence that this is a post-playback root, so restore the same
     // Main Menu/Back navigation the user had before selecting the track.
     const showNavigationShortcuts = (browseState?.showMainMenuShortcut ?? false) || nowPlayingTitle.length > 0 || (browseState?.browseListFrozen ?? false);
-    const rootItems = showNavigationShortcuts
-      ? [createMainMenuItem(entityId), createBackItem(), ...options.map((option) => createMenuItem(option, nowPlayingTitle))]
-      : options.map((option) => createMenuItem(option, nowPlayingTitle));
+    const pathIds = pathMediaIdsOf(cfg.mediaIdPrefix, trackedPath(entityId), options);
+    const menuItems = options.map((option) => createMenuItem(option, nowPlayingTitle, pathIds.get(option) ?? option.mediaId));
+    const rootItems = showNavigationShortcuts ? [createMainMenuItem(entityId), createBackItem(), ...menuItems] : menuItems;
     const items = slicePagedItems(rootItems, paging);
 
     return new uc.BrowseMediaItem(cfg.rootId, cfg.rootLabel, {

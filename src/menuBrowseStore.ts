@@ -1,7 +1,6 @@
-import { physicalAvrIdFromEntityId } from "./configManager.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import {
   consumeListModeActive as consumeListModeActiveFromState,
-  createMenuBrowseState,
   getContiguousMenuItemCount,
   listMenuOptions,
   resetMenuBrowseState,
@@ -15,58 +14,45 @@ export type MenuBrowseStoreConfig = {
   isBrowsableRule: (title: string) => boolean;
 };
 
+export type AddMenuOptionOptions = {
+  thumbnailResolver?: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string;
+  // Overrides the store's isBrowsableRule for this entry.
+  isBrowsable?: boolean;
+  // Also update the list while it is frozen after a selection (default false).
+  allowWhenFrozen?: boolean;
+  // Start a fresh list when a low index arrives (default true).
+  clearOnLowIndex?: boolean;
+};
+
 export type MenuBrowseStore = {
-  getBrowseState(entityId: string): MenuBrowseState<MenuBrowseOption> | null;
-  addMenuOption(
-    entityId: string,
-    menuIndex: number,
-    title: string,
-    thumbnailResolver?: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string,
-    isBrowsable?: boolean,
-    allowWhenFrozen?: boolean,
-    clearOnLowIndex?: boolean
-  ): void;
-  listOptions(entityId: string): MenuBrowseOption[];
-  getContiguousItemCount(entityId: string): number;
-  resetState(entityId: string): void;
-  consumeTraceNextSelectionAfterMainMenu(entityId: string): boolean;
-  consumeListModeActive(entityId: string): boolean;
-  thumbnailForTitle(entityId: string, title: string, resolver: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string): string;
+  getBrowseState(entityId: string, contexts: AvrContextRegistry): MenuBrowseState<MenuBrowseOption> | null;
+  addMenuOption(entityId: string, menuIndex: number, title: string, contexts: AvrContextRegistry, options?: AddMenuOptionOptions): void;
+  listOptions(entityId: string, contexts: AvrContextRegistry): MenuBrowseOption[];
+  getContiguousItemCount(entityId: string, contexts: AvrContextRegistry): number;
+  resetState(entityId: string, contexts: AvrContextRegistry): void;
+  consumeTraceNextSelectionAfterMainMenu(entityId: string, contexts: AvrContextRegistry): boolean;
+  consumeListModeActive(entityId: string, contexts: AvrContextRegistry): boolean;
+  thumbnailForTitle(entityId: string, title: string, resolver: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string, contexts: AvrContextRegistry): string;
 };
 
 export function createMenuBrowseStore(cfg: MenuBrowseStoreConfig): MenuBrowseStore {
-  const stateByPhysicalAvr = new Map<string, MenuBrowseState<MenuBrowseOption>>();
-
+  // The state lives in each AVR's AvrContext, keyed by this store's service (mediaIdPrefix).
   function buildMediaId(menuIndex: number, title: string): string {
     return `${cfg.mediaIdPrefix}:menu:${menuIndex}:${encodeURIComponent(title)}`;
   }
 
-  function getBrowseState(entityId: string): MenuBrowseState<MenuBrowseOption> | null {
-    const physicalAvrId = physicalAvrIdFromEntityId(entityId);
-    if (!physicalAvrId) {
-      return null;
-    }
-
-    const existing = stateByPhysicalAvr.get(physicalAvrId);
-    if (existing) {
-      return existing;
-    }
-
-    const created = createMenuBrowseState<MenuBrowseOption>();
-    stateByPhysicalAvr.set(physicalAvrId, created);
-    return created;
+  function getBrowseState(entityId: string, contexts: AvrContextRegistry): MenuBrowseState<MenuBrowseOption> | null {
+    return contexts.forEntity(entityId)?.menuBrowseState(cfg.mediaIdPrefix) ?? null;
   }
 
   function addMenuOption(
     entityId: string,
     menuIndex: number,
     title: string,
-    thumbnailResolver?: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string,
-    isBrowsableOverride?: boolean,
-    allowWhenFrozen = false,
-    clearOnLowIndex = true
+    contexts: AvrContextRegistry,
+    { thumbnailResolver, isBrowsable: isBrowsableOverride, allowWhenFrozen = false, clearOnLowIndex = true }: AddMenuOptionOptions = {}
   ): void {
-    const state = getBrowseState(entityId);
+    const state = getBrowseState(entityId, contexts);
     if (!state) {
       return;
     }
@@ -88,8 +74,8 @@ export function createMenuBrowseStore(cfg: MenuBrowseStoreConfig): MenuBrowseSto
     );
   }
 
-  function listOptions(entityId: string): MenuBrowseOption[] {
-    const state = getBrowseState(entityId);
+  function listOptions(entityId: string, contexts: AvrContextRegistry): MenuBrowseOption[] {
+    const state = getBrowseState(entityId, contexts);
     if (!state) {
       return [];
     }
@@ -97,14 +83,14 @@ export function createMenuBrowseStore(cfg: MenuBrowseStoreConfig): MenuBrowseSto
     return listMenuOptions(state);
   }
 
-  function getContiguousItemCount(entityId: string): number {
-    const state = getBrowseState(entityId);
+  function getContiguousItemCount(entityId: string, contexts: AvrContextRegistry): number {
+    const state = getBrowseState(entityId, contexts);
     if (!state || state.optionsByMenuIndex.size === 0) return 0;
     return getContiguousMenuItemCount(state);
   }
 
-  function resetState(entityId: string): void {
-    const state = getBrowseState(entityId);
+  function resetState(entityId: string, contexts: AvrContextRegistry): void {
+    const state = getBrowseState(entityId, contexts);
     if (!state) {
       return;
     }
@@ -112,8 +98,8 @@ export function createMenuBrowseStore(cfg: MenuBrowseStoreConfig): MenuBrowseSto
     resetMenuBrowseState(state);
   }
 
-  function consumeTraceNextSelectionAfterMainMenu(entityId: string): boolean {
-    const state = getBrowseState(entityId);
+  function consumeTraceNextSelectionAfterMainMenu(entityId: string, contexts: AvrContextRegistry): boolean {
+    const state = getBrowseState(entityId, contexts);
     if (!state || !state.traceNextSelectionAfterMainMenu) {
       return false;
     }
@@ -122,14 +108,14 @@ export function createMenuBrowseStore(cfg: MenuBrowseStoreConfig): MenuBrowseSto
     return true;
   }
 
-  function consumeListModeActive(entityId: string): boolean {
-    const state = getBrowseState(entityId);
+  function consumeListModeActive(entityId: string, contexts: AvrContextRegistry): boolean {
+    const state = getBrowseState(entityId, contexts);
     if (!state) return false;
     return consumeListModeActiveFromState(state);
   }
 
-  function thumbnailForTitle(entityId: string, title: string, resolver: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string): string {
-    const state = getBrowseState(entityId);
+  function thumbnailForTitle(entityId: string, title: string, resolver: (state: MenuBrowseState<MenuBrowseOption>, title: string) => string, contexts: AvrContextRegistry): string {
+    const state = getBrowseState(entityId, contexts);
     if (!state) {
       return "";
     }

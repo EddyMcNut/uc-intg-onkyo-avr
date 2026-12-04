@@ -1,3 +1,5 @@
+import { listServiceIdsWith } from "./networkServices.js";
+
 // Timing constants
 // Default delay for state query intervals (ms)
 export const QUERY_DEFAULT_DELAY = 250;
@@ -5,20 +7,34 @@ export const QUERY_DEFAULT_DELAY = 250;
 export const CONNECTION_TIMEOUT = 3000;
 // Delay before re-querying AV info after transient format (ms)
 export const AV_INFO_REQUERY_DELAY = 4000;
+// Delay of the re-query when a network service starts playing (ms): the AVR reports the audio input ('NETWORK')
+// ~0.4 s after NST turned to playing (TX-RZ50, TuneIn).
+export const AV_INFO_REQUERY_PLAYBACK_DELAY = 1000;
+// Re-queries in a row while the format stays transient. NET sources (Spotify, TuneIn, ...) report 'N/A' for as long
+// as they do not play, so without a limit every 'N/A' reply would schedule the next query, forever.
+export const AV_INFO_REQUERY_MAX = 3;
+// How long the AVR may stay silent after a command before the connection is doubted (ms). The AVR answers almost every
+// command (PWR01 → PWR01, MVL… → the new volume) within ~50 ms. After a command without any answer, one power query
+// follows (every eISCP model answers it, also in network standby); without an answer to that either, the connection is
+// treated as lost. An AVR that lost mains power or network otherwise leaves a connection that looks open for as long
+// as the operating system keeps retrying: commands vanish and the entities stay available. Checked only after a
+// command: nothing is sent while the integration is idle.
+export const REPLY_TIMEOUT = 5000;
+// How long a command may wait for the connection to the AVR (ms), and the pause between connect attempts in that time.
+export const COMMAND_CONNECT_DEADLINE = 8000;
+export const COMMAND_CONNECT_RETRY_PAUSE = 500;
 // Default timeout for waitForConnect (ms)
 export const WAIT_FOR_CONNECT_TIMEOUT = 5000;
 
-// Network services that support album art
-export const ALBUM_ART = ["tunein", "spotify", "deezer", "tidal", "amazonmusic", "dts-play-fi"];
+// Network service ids with a capability, derived from the single service table in networkServices.ts. Their callers
+// match them as substrings of a sub-source or service name ("tunein" in "tunein radio"); for an exact service id use
+// `hasServiceCapability`.
 
-// Network services that support media browsing
-export const MEDIA_BROWSING = ["tunein", "tidal", "deezer", "music-server"];
+// Service ids that support album art
+export const ALBUM_ART = listServiceIdsWith("albumArt");
 
-// Network services that support song metadata
-export const SONG_INFO = ["tunein", "spotify", "deezer", "tidal", "amazonmusic", "dts-play-fi", "airplay"];
+// Service ids that support media browsing
+export const MEDIA_BROWSING = listServiceIdsWith("browse");
 
-// Canonical display names for the network services this integration understands, keyed by the lowercase service id used internally (see `getCanonicalServiceName`). These are deliberately NOT the names the AVR reports in `netservicelist`: the AVR calls TuneIn "TuneIn Radio" and Amazon Music "Amazon Music", but the integration's service ids are "tunein" and "amazonmusic". The AVR names are available via `listNetServiceNames` for capability checks, while this list stays the display vocabulary.
-export const NETWORK_SERVICES = ["TuneIn", "Spotify", "Deezer", "Tidal", "AmazonMusic", "Chromecast built-in", "DTS Play-Fi", "AirPlay", "Alexa", "Music Server", "USB", "Play Queue"];
-
-// Network services that don't provide title metadata
-export const NO_TITLE = ["TuneIn"];
+// Service ids that support song metadata
+export const SONG_INFO = listServiceIdsWith("songInfo");

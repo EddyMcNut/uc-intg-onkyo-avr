@@ -17,14 +17,6 @@ vi.mock("../src/tidalBrowserStore.js", () => ({
   getTidalBrowseState: vi.fn(() => null)
 }));
 
-vi.mock("../src/configManager.js", () => ({
-  ConfigManager: {
-    get: vi.fn(() => ({ avrs: [{ model: "M", ip: "1.2.3.4", zone: "main", netMenuDelay: 200 }] }))
-  },
-  AVR_DEFAULTS: { netMenuDelay: 300 },
-  buildEntityId: vi.fn(() => "test-avr main")
-}));
-
 vi.mock("../src/loggers.js", () => ({
   default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }
 }));
@@ -55,7 +47,8 @@ describe("TidalBrowseHandler", () => {
       resolveMenuOption: mediaBrowser.resolveTidalMenuOption,
       resetState: tidalStore.resetTidalBrowseState,
       getBrowseState: tidalStore.getTidalBrowseState,
-      listMenuItems: tidalStore.listTidalMenuOptions
+      listMenuItems: tidalStore.listTidalMenuOptions,
+      getMenuDelay: () => 200
     });
   });
 
@@ -103,6 +96,36 @@ describe("TidalBrowseHandler", () => {
       await handler.browse(entityId, { media_id: "tidal:menu-back" }, mediaPlayerEntity, cmdHandler, undefined);
 
       expect(handler.harvestListItems).not.toHaveBeenCalled();
+    });
+
+    it("a later page of the Back list does not send Back again", async () => {
+      mediaBrowser.isTidalBackRequest.mockReturnValue(true);
+
+      const result = await handler.browse(entityId, { media_id: "tidal:menu-back", media_type: "tidal://menu", paging: new uc.Paging(2, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tidalStore.resetTidalBrowseState).not.toHaveBeenCalled();
+      expect(handler.harvestListItems).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tidal:root", media_type: "tidal://menu", paging: expect.objectContaining({ offset: 20 }) }));
+      expect(result).toBe("browse-result");
+    });
+
+    it("page 1 of the Back list (explicit paging) still sends Back", async () => {
+      mediaBrowser.isTidalBackRequest.mockReturnValue(true);
+
+      await handler.browse(entityId, { media_id: "tidal:menu-back", media_type: "tidal://menu", paging: new uc.Paging(1, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).toHaveBeenCalledWith(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, { media_id: "tidal:menu-back", media_type: "tidal://menu" });
+    });
+
+    it("a later page of the Main Menu list does not navigate again", async () => {
+      mediaBrowser.isTidalMainMenuRequest.mockReturnValue(true);
+
+      await handler.browse(entityId, { media_id: "tidal:menu-main", media_type: "tidal://menu", paging: new uc.Paging(3, 20) }, mediaPlayerEntity, cmdHandler, rawSend);
+
+      expect(cmdHandler).not.toHaveBeenCalled();
+      expect(tidalStore.resetTidalBrowseState).not.toHaveBeenCalled();
+      expect(mediaBrowser.browseMedia).toHaveBeenCalledWith(entityId, expect.objectContaining({ media_id: "tidal:root" }));
     });
 
     it("updates browse list frozen and list mode when rawSend available", async () => {

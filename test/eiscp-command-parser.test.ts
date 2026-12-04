@@ -1,3 +1,6 @@
+import type { MenuBrowseOption, MenuBrowseState } from "../src/menuBrowseState.js";
+import { testAvrContexts } from "./helpers/contexts.js";
+import { createParserEffects } from "../src/parserEffects.js";
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
@@ -8,6 +11,12 @@ const realResponseXml = readFileSync(resolve(here, "fixtures/nri-response.xml"),
 
 function toHex(text: string): string {
   return Buffer.from(text, "ascii").toString("hex");
+}
+
+// A partial browse state with only the fields under test, typed as a full one. Returns the same object, so tests
+// observe the parser effects' mutations on it.
+function fakeMenuState(fields: object | null): MenuBrowseState<MenuBrowseOption> {
+  return fields as MenuBrowseState<MenuBrowseOption>;
 }
 
 function makeParserHarness(options?: { source?: string; subSource?: string; deezerState?: any; tidalState?: any; tuneInMenuState?: any }) {
@@ -21,9 +30,9 @@ function makeParserHarness(options?: { source?: string; subSource?: string; deez
     getSource: () => source,
     getSubSource: () => subSource
   };
-  const deezerStoreApi = { getBrowseState: () => deezerState };
-  const tidalStoreApi = { getBrowseState: () => tidalState };
-  const tuneInStoreApi = { getBrowseState: () => tuneInMenuState };
+  const deezerStoreApi = { getBrowseState: () => fakeMenuState(deezerState) };
+  const tidalStoreApi = { getBrowseState: () => fakeMenuState(tidalState) };
+  const tuneInStoreApi = { getBrowseState: () => fakeMenuState(tuneInMenuState) };
   const getEntityId = () => "entity1";
 
   return { stateReader, deezerStoreApi, tidalStoreApi, tuneInStoreApi, getEntityId };
@@ -34,7 +43,12 @@ it("IscpCommandParser handles truncated and valid NLA frames", async () => {
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result1 = parser.parse("NLA", "X");
   expect(result1).toBe(null);
@@ -56,7 +70,12 @@ it("IscpCommandParser parses malformed and valid NTM payloads", async () => {
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result1 = parser.parse("NTM", "abc:def:ghi/xyz:pqr:stu");
   expect(result1?.command).toBe("NTM");
@@ -79,7 +98,12 @@ it("IscpCommandParser metadata flows keep raw values and support patch/get", asy
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result1 = parser.parse("NTI", "4F6E6B796F");
   expect(result1).toBeTruthy();
@@ -105,7 +129,12 @@ it("IscpCommandParser maps unknown commands to null and zone commands correctly"
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   expect(parser.parse("ZZZ", "1234")).toBe(null);
 
@@ -121,7 +150,12 @@ it("IscpCommandParser handles NLS validation and NLA extraction", async () => {
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   expect(parser.parse("NLS", "U0-Menu Item")?.command).toBe("NLS");
   expect(parser.parse("NLS", "X0-Menu Item")).toBe(null);
@@ -138,11 +172,77 @@ it("IscpCommandParser emits NLT_CONTEXT for My Presets on NET source", async () 
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "tunein" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result = parser.parse("NLT", "01010000000101my presets");
   expect(result?.command).toBe("NLT_CONTEXT");
   expect(result?.argument).toBe("My Presets");
+});
+
+// TuneIn list titles as the TX-RZ50 sends them (service 0E).
+it("IscpCommandParser emits NLT_CONTEXT for every TuneIn list title, not for the playback screen or other services", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "tunein" });
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
+
+  for (const [nlt, title] of [
+    ["0E02000000100210FF0E00My Presets", "My Presets"],
+    ["0E02000000070210FF0E00By Location", "By Location"],
+    ["0E02000000310310FF0E00Europe", "Europe"],
+    ["0E020001009C0510FF0E00Dublin", "Dublin"],
+    ["0E04000000060410FF0E00Ireland", "Ireland"]
+  ]) {
+    const result = parser.parse("NLT", nlt);
+    expect(result?.command, nlt).toBe("NLT_CONTEXT");
+    expect(result?.argument, nlt).toBe(title);
+  }
+  expect(parser.parse("NLT", "0E22000000000001000E00")?.command).not.toBe("NLT_CONTEXT"); // playback screen, no title
+  expect(parser.parse("NLT", "0002000000040110040000Muziek")?.command).not.toBe("NLT_CONTEXT"); // Music Server
+});
+
+// Main Menu on Music Server: NSV000, the AVR shows the NET top list (12 services) for a moment, then Music Server's
+// own list (1 item). The NET list's count was taken as Music Server's: the Remote got a count of 14 for 3 items.
+it("IscpCommandParser does not take the NET top list's header as the current service's list", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "music-server" });
+  const musicServerState = { harvestMode: false, browseListFrozen: false, totalListItemCount: 0, nlsCursorOffset: 0, nlsLayerNumber: 0 };
+  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, createParserEffects({ musicServer: { getBrowseState: () => fakeMenuState(musicServerState) } }, testAvrContexts), testAvrContexts);
+
+  parser.parse("NLT", "F3000003000C0000FFFF00NET");
+  expect(musicServerState).toMatchObject({ totalListItemCount: 0, nlsCursorOffset: 0, nlsLayerNumber: 0 });
+  parser.parse("NLT", "0001000000010100040000Music Server");
+  expect(musicServerState).toMatchObject({ totalListItemCount: 1, nlsLayerNumber: 1 });
+});
+
+// The UI type in the NLT header (char 3) tells the playback screen (2) from a list (0), as the TX-RZ50 sends it.
+it("IscpCommandParser records whether the AVR shows the playback screen or a list", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "tunein" });
+  const entityId = () => "TX-RZ50 192.168.2.103 main";
+  const parser = new IscpCommandParser(
+    entityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
+  const context = testAvrContexts.forEntity(entityId())!;
+
+  parser.parse("NLT", "0E22000000000001000E00");
+  expect(context.netScreen).toBe("playback");
+  parser.parse("NLT", "0E020000001A0500FF0E00Most Popular");
+  expect(context.netScreen).toBe("list");
+  parser.parse("NLT", "F3000003000C0000FFFF00NET");
+  expect(context.netScreen).toBe("list");
 });
 
 it("IscpCommandParser updates browse state from NLT headers per active subsource", async () => {
@@ -151,7 +251,12 @@ it("IscpCommandParser updates browse state from NLT headers per active subsource
 
   const deezerState = { harvestMode: false, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
   const h1 = makeParserHarness({ subSource: "deezer", deezerState });
-  const parser1 = new IscpCommandParser(h1.getEntityId, h1.stateReader, h1.deezerStoreApi, h1.tidalStoreApi, h1.tuneInStoreApi);
+  const parser1 = new IscpCommandParser(
+    h1.getEntityId,
+    h1.stateReader,
+    createParserEffects({ deezer: h1.deezerStoreApi, tidal: h1.tidalStoreApi, tuneInMenu: h1.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   parser1.parse("NLT", "0101000A001402browse");
   expect(deezerState.nlsCursorOffset).toBe(10);
   expect(deezerState.totalListItemCount).toBe(20);
@@ -159,7 +264,12 @@ it("IscpCommandParser updates browse state from NLT headers per active subsource
 
   const tidalState = { harvestMode: true, nlsCursorOffset: 9, totalListItemCount: 0, nlsLayerNumber: 0 };
   const h2 = makeParserHarness({ subSource: "tidal", tidalState });
-  const parser2 = new IscpCommandParser(h2.getEntityId, h2.stateReader, h2.deezerStoreApi, h2.tidalStoreApi, h2.tuneInStoreApi);
+  const parser2 = new IscpCommandParser(
+    h2.getEntityId,
+    h2.stateReader,
+    createParserEffects({ deezer: h2.deezerStoreApi, tidal: h2.tidalStoreApi, tuneInMenu: h2.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   parser2.parse("NLT", "0101000A001403browse");
   expect(tidalState.nlsCursorOffset).toBe(9);
   expect(tidalState.totalListItemCount).toBe(20);
@@ -167,7 +277,12 @@ it("IscpCommandParser updates browse state from NLT headers per active subsource
 
   const tuneInMenuState = { harvestMode: false, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
   const h3 = makeParserHarness({ subSource: "tunein", tuneInMenuState });
-  const parser3 = new IscpCommandParser(h3.getEntityId, h3.stateReader, h3.deezerStoreApi, h3.tidalStoreApi, h3.tuneInStoreApi);
+  const parser3 = new IscpCommandParser(
+    h3.getEntityId,
+    h3.stateReader,
+    createParserEffects({ deezer: h3.deezerStoreApi, tidal: h3.tidalStoreApi, tuneInMenu: h3.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   parser3.parse("NLT", "0101000A001404browse");
   expect(tuneInMenuState.nlsCursorOffset).toBe(10);
   expect(tuneInMenuState.totalListItemCount).toBe(20);
@@ -179,24 +294,44 @@ it("IscpCommandParser FLD routing suppresses NET scrolling and handles FM/defaul
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const netDifferent = makeParserHarness({ source: "net", subSource: "tidal" });
-  const parserNetDifferent = new IscpCommandParser(netDifferent.getEntityId, netDifferent.stateReader, netDifferent.deezerStoreApi, netDifferent.tidalStoreApi, netDifferent.tuneInStoreApi);
+  const parserNetDifferent = new IscpCommandParser(
+    netDifferent.getEntityId,
+    netDifferent.stateReader,
+    createParserEffects({ deezer: netDifferent.deezerStoreApi, tidal: netDifferent.tidalStoreApi, tuneInMenu: netDifferent.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   const detected = parserNetDifferent.parse("FLD", toHex("Spotify / Track"));
   expect(detected?.command).toBe("FLD");
   expect(detected?.argument).toBe("Spotify");
 
   const netSame = makeParserHarness({ source: "net", subSource: "spotify" });
-  const parserNetSame = new IscpCommandParser(netSame.getEntityId, netSame.stateReader, netSame.deezerStoreApi, netSame.tidalStoreApi, netSame.tuneInStoreApi);
+  const parserNetSame = new IscpCommandParser(
+    netSame.getEntityId,
+    netSame.stateReader,
+    createParserEffects({ deezer: netSame.deezerStoreApi, tidal: netSame.tidalStoreApi, tuneInMenu: netSame.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   expect(parserNetSame.parse("FLD", toHex("Spotify / Track"))).toBe(null);
   expect(parserNetSame.parse("FLD", toHex("Random Scrolling Text"))).toBe(null);
 
   const fm = makeParserHarness({ source: "fm", subSource: "fm" });
-  const parserFm = new IscpCommandParser(fm.getEntityId, fm.stateReader, fm.deezerStoreApi, fm.tidalStoreApi, fm.tuneInStoreApi);
+  const parserFm = new IscpCommandParser(
+    fm.getEntityId,
+    fm.stateReader,
+    createParserEffects({ deezer: fm.deezerStoreApi, tidal: fm.tidalStoreApi, tuneInMenu: fm.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   const fmResult = parserFm.parse("FLD", toHex("StationAB"));
   expect(fmResult?.command).toBe("FLD");
   expect(fmResult?.argument).toBe("Station");
 
   const other = makeParserHarness({ source: "cd", subSource: "cd" });
-  const parserOther = new IscpCommandParser(other.getEntityId, other.stateReader, other.deezerStoreApi, other.tidalStoreApi, other.tuneInStoreApi);
+  const parserOther = new IscpCommandParser(
+    other.getEntityId,
+    other.stateReader,
+    createParserEffects({ deezer: other.deezerStoreApi, tidal: other.tidalStoreApi, tuneInMenu: other.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   const otherResult = parserOther.parse("FLD", toHex("Display1234"));
   expect(otherResult?.command).toBe("FLD");
   expect(otherResult?.argument).toBe("Display");
@@ -207,7 +342,12 @@ it("IscpCommandParser maps TuneIn NAT title to canonical service name", async ()
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ subSource: "tunein" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result = parser.parse("NAT", "ignored-title");
   expect(result?.command).toBe("metadata");
@@ -219,7 +359,12 @@ it("IscpCommandParser parses IFA payload into normalized audio fields", async ()
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result = parser.parse("IFA", " HDMI1 ,PCM,48kHz,2ch,AllCh Stereo,5.1.4ch");
   expect(result?.command).toBe("IFA");
@@ -240,7 +385,12 @@ it("IscpCommandParser parses IFV payload and handles unknown resolution display"
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const unknownRes = parser.parse("IFV", "IN,Unknown,YCbCr,10bit,TV,Unknown,RGB,8bit,,HDR10");
   expect(unknownRes?.command).toBe("IFV");
@@ -259,7 +409,12 @@ it("IscpCommandParser merges multi-frame metadata payloads", async () => {
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const value = "Track TitleISCP!1NTIArtist NameISCP!1NALAlbum Name";
   const result = parser.parse("NAT", value);
@@ -275,7 +430,12 @@ it("IscpCommandParser emits NLT when service text indicates subsource switch", a
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "tidal" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const result = parser.parse("NLT", "01010000000101Spotify / Track");
   expect(result?.command).toBe("NLT");
@@ -287,7 +447,12 @@ it("IscpCommandParser decodes generic hex payloads for mapped commands without i
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness({ source: "net", subSource: "spotify" });
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const single = parser.parse("SLI", "414243");
   expect(single?.command).toBe("input-selector");
@@ -303,13 +468,23 @@ it("IscpCommandParser FLD sanitizes characters and skips service text outside NE
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const fm = makeParserHarness({ source: "fm", subSource: "fm" });
-  const parserFm = new IscpCommandParser(fm.getEntityId, fm.stateReader, fm.deezerStoreApi, fm.tidalStoreApi, fm.tuneInStoreApi);
+  const parserFm = new IscpCommandParser(
+    fm.getEntityId,
+    fm.stateReader,
+    createParserEffects({ deezer: fm.deezerStoreApi, tidal: fm.tidalStoreApi, tuneInMenu: fm.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   const fmResult = parserFm.parse("FLD", toHex("Sta*tion[]AB"));
   expect(fmResult?.command).toBe("FLD");
   expect(fmResult?.argument).toBe("Station");
 
   const other = makeParserHarness({ source: "cd", subSource: "cd" });
-  const parserOther = new IscpCommandParser(other.getEntityId, other.stateReader, other.deezerStoreApi, other.tidalStoreApi, other.tuneInStoreApi);
+  const parserOther = new IscpCommandParser(
+    other.getEntityId,
+    other.stateReader,
+    createParserEffects({ deezer: other.deezerStoreApi, tidal: other.tidalStoreApi, tuneInMenu: other.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
   expect(parserOther.parse("FLD", toHex("Spotify"))).toBe(null);
 });
 
@@ -318,7 +493,12 @@ it("IscpCommandParser decodes VOC responses as numeric vocal levels", async () =
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const level2 = parser.parse("VOC", "02");
   expect(level2?.command).toBe("vocal");
@@ -334,7 +514,12 @@ it("IscpCommandParser maps DSS query responses (100/200/300/400) to dirac slot k
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const off = parser.parse("DSS", "100");
   expect(off?.command).toBe("dirac");
@@ -358,7 +543,12 @@ it("IscpCommandParser decodes TFR tone-front responses into bass and treble", as
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const flat = parser.parse("TFR", "B00T00");
   expect(flat?.command).toBe("tone-front");
@@ -379,7 +569,12 @@ it("IscpCommandParser decodes CTL center-temporary-level responses in 0.5 dB ste
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const plus14 = parser.parse("CTL", "+0E");
   expect(plus14?.command).toBe("center-temporary-level");
@@ -403,7 +598,12 @@ it("IscpCommandParser decodes SWL subwoofer-temporary-level responses in 0.5 dB 
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   const h = makeParserHarness();
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
 
   const minusHalf = parser.parse("SWL", "-01");
   expect(minusHalf?.command).toBe("subwoofer-temporary-level");
@@ -425,7 +625,12 @@ describe("IscpCommandParser NJA handling", () => {
     const parserModule = await import("../src/eiscp-command-parser.js");
     const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
     const h = makeParserHarness();
-    return new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+    return new IscpCommandParser(
+      h.getEntityId,
+      h.stateReader,
+      createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+      testAvrContexts
+    );
   }
 
   it("drops jacket art pushes in both documented forms instead of reporting them as unknown", async () => {
@@ -473,10 +678,15 @@ describe("IscpCommandParser NRI handling", () => {
   async function makeNriParser() {
     const parserModule = await import("../src/eiscp-command-parser.js");
     const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
-    const store = await import("../src/avrInfoStore.js");
+    const store = { ...(await import("../src/avrInfoStore.js")), ...(await import("./helpers/avrInfo.js")) };
     const h = makeParserHarness();
     h.getEntityId = () => entityId;
-    const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi);
+    const parser = new IscpCommandParser(
+      h.getEntityId,
+      h.stateReader,
+      createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+      testAvrContexts
+    );
     return { parser, store };
   }
 
@@ -533,6 +743,31 @@ describe("IscpCommandParser NRI handling", () => {
     }
   });
 
+  it("dumps a repeated NRI payload only once, and again when it changes", async () => {
+    const loggers = await import("../src/loggers.js");
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const dumps = () => spy.mock.calls.filter((call) => String(call[1]).includes("Complete NRI payload")).length;
+    try {
+      loggers.setLogLevel("debug");
+      const { parser, store } = await makeNriParser();
+      store.resetAvrInfo(entityId);
+
+      parser.parse("NRI", realResponseXml);
+      parser.parse("NRI", realResponseXml);
+      parser.parse("NRI", realResponseXml);
+      expect(dumps()).toBe(1);
+      expect(spy.mock.calls.filter((call) => String(call[1]).includes("NRI payload unchanged"))).toHaveLength(2);
+
+      parser.parse("NRI", realResponseXml.replace(/name="R10 80s\s*"/, 'name="Other   "'));
+      expect(dumps()).toBe(2);
+
+      store.resetAvrInfo(entityId);
+    } finally {
+      loggers.setLogLevel("warn");
+      spy.mockRestore();
+    }
+  });
+
   it("ignores NRI replies that carry no XML", async () => {
     const { parser, store } = await makeNriParser();
     store.resetAvrInfo(entityId);
@@ -558,16 +793,20 @@ describe("IscpCommandParser NRI handling", () => {
 
 it("IscpCommandParser reports the input name the AVR gave for an input it collected", async () => {
   const parserModule = await import("../src/eiscp-command-parser.js");
-  const inputSourceStore = (await import("../src/inputSourceStore.js")) as any;
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
 
   // The store is keyed by physical AVR id, so it is looked up via the zone entity id.
-  inputSourceStore.setAvrInputs("TX-RZ50 1.2.3.4", [
+  testAvrContexts.get("TX-RZ50 1.2.3.4").inputs.set([
     { id: "33", name: "DAB" },
     { id: "10", name: "BD/DVD" }
   ]);
 
-  const parser = new IscpCommandParser(() => "TX-RZ50 1.2.3.4 main", makeParserHarness().stateReader, null, null, null);
+  const parser = new IscpCommandParser(
+    () => "TX-RZ50 1.2.3.4 main",
+    makeParserHarness().stateReader,
+    createParserEffects({ deezer: null, tidal: null, tuneInMenu: null }, testAvrContexts),
+    testAvrContexts
+  );
 
   // SLI33 is "dab" in the hardcoded table, but the AVR calls it "DAB".
   expect(parser.parse("SLI", "33").argument).toBe("DAB");
@@ -575,15 +814,20 @@ it("IscpCommandParser reports the input name the AVR gave for an input it collec
   expect(parser.parse("SLI", "12").argument).toBe("tv");
   expect(parser.parse("SLI", "01").argument).toEqual(["video2", "cbl", "sat"]);
 
-  inputSourceStore.clearAllAvrInputs();
+  testAvrContexts.clear();
 });
 
 it("IscpCommandParser covers status, level, navigation and source fallbacks", async () => {
   const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
   const musicState = { harvestMode: false, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
   const h = makeParserHarness({ source: "net", subSource: "spotify" });
-  const musicServerStore = { getBrowseState: () => musicState };
-  const parser = new IscpCommandParser(h.getEntityId, h.stateReader, h.deezerStoreApi, h.tidalStoreApi, h.tuneInStoreApi, musicServerStore);
+  const musicServerStore = { getBrowseState: () => fakeMenuState(musicState) };
+  const parser = new IscpCommandParser(
+    h.getEntityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
+  );
 
   expect(parser.parse("DSN", "source")?.argument).toBe("source");
   expect(parser.parse("ABZ", "x")).toBeNull();
@@ -625,9 +869,15 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   expect(parser.parse("NLT", "0101000A0014     ")).toBeNull();
   expect(parser.parse("NLT", "0101000A0014")).toBeNull();
   const musicHarness = makeParserHarness({ source: "net", subSource: "music-server" });
-  const musicParser = new IscpCommandParser(musicHarness.getEntityId, musicHarness.stateReader, musicHarness.deezerStoreApi, musicHarness.tidalStoreApi, musicHarness.tuneInStoreApi, musicServerStore);
+  const musicParser = new IscpCommandParser(
+    musicHarness.getEntityId,
+    musicHarness.stateReader,
+    createParserEffects({ deezer: musicHarness.deezerStoreApi, tidal: musicHarness.tidalStoreApi, tuneInMenu: musicHarness.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
+  );
   const musicResult = musicParser.parse("NLT", "0101000A001404Music Server");
-  expect(musicResult?.argument).toBe("Music Server");
+  // Already on Music Server: list metadata is stored, but no service-change event is emitted.
+  expect(musicResult?.argument).toBeUndefined();
   expect(musicState.totalListItemCount).toBe(20);
   expect(musicState.nlsLayerNumber).toBe(4);
 
@@ -635,10 +885,11 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   const noStateParser = new IscpCommandParser(
     noStateHarness.getEntityId,
     noStateHarness.stateReader,
-    { getBrowseState: () => null },
-    noStateHarness.tidalStoreApi,
-    noStateHarness.tuneInStoreApi,
-    musicServerStore
+    createParserEffects(
+      { deezer: { getBrowseState: () => fakeMenuState(null) }, tidal: noStateHarness.tidalStoreApi, tuneInMenu: noStateHarness.tuneInStoreApi, musicServer: musicServerStore },
+      testAvrContexts
+    ),
+    testAvrContexts
   );
   expect(noStateParser.parse("NLT", "0101000A001400Title")).toBeNull();
   const deezerHarvest = { harvestMode: true, nlsCursorOffset: 7, totalListItemCount: 0, nlsLayerNumber: 0 };
@@ -646,10 +897,8 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   const deezerParser = new IscpCommandParser(
     deezerHarness.getEntityId,
     deezerHarness.stateReader,
-    deezerHarness.deezerStoreApi,
-    deezerHarness.tidalStoreApi,
-    deezerHarness.tuneInStoreApi,
-    musicServerStore
+    createParserEffects({ deezer: deezerHarness.deezerStoreApi, tidal: deezerHarness.tidalStoreApi, tuneInMenu: deezerHarness.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
   );
   expect(deezerParser.parse("NLT", "0101000A0014Title")).toBeNull();
   const noLayer = { harvestMode: true, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
@@ -657,10 +906,8 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   const harvestParser = new IscpCommandParser(
     harvestHarness.getEntityId,
     harvestHarness.stateReader,
-    harvestHarness.deezerStoreApi,
-    harvestHarness.tidalStoreApi,
-    harvestHarness.tuneInStoreApi,
-    musicServerStore
+    createParserEffects({ deezer: harvestHarness.deezerStoreApi, tidal: harvestHarness.tidalStoreApi, tuneInMenu: harvestHarness.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
   );
   expect(harvestParser.parse("NLT", "0101000A001400Title")).toBeNull();
   const tidalLive = { harvestMode: false, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
@@ -668,25 +915,37 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   const tidalLiveParser = new IscpCommandParser(
     tidalLiveHarness.getEntityId,
     tidalLiveHarness.stateReader,
-    tidalLiveHarness.deezerStoreApi,
-    tidalLiveHarness.tidalStoreApi,
-    tidalLiveHarness.tuneInStoreApi,
-    musicServerStore
+    createParserEffects(
+      { deezer: tidalLiveHarness.deezerStoreApi, tidal: tidalLiveHarness.tidalStoreApi, tuneInMenu: tidalLiveHarness.tuneInStoreApi, musicServer: musicServerStore },
+      testAvrContexts
+    ),
+    testAvrContexts
   );
   expect(tidalLiveParser.parse("NLT", "0101000A0014Title")).toBeNull();
   const tuneState = { harvestMode: true, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
   const tuneHarness = makeParserHarness({ source: "net", subSource: "tunein", tuneInMenuState: tuneState });
-  const tuneParser = new IscpCommandParser(tuneHarness.getEntityId, tuneHarness.stateReader, tuneHarness.deezerStoreApi, tuneHarness.tidalStoreApi, tuneHarness.tuneInStoreApi, musicServerStore);
+  const tuneParser = new IscpCommandParser(
+    tuneHarness.getEntityId,
+    tuneHarness.stateReader,
+    createParserEffects({ deezer: tuneHarness.deezerStoreApi, tidal: tuneHarness.tidalStoreApi, tuneInMenu: tuneHarness.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
+  );
   expect(tuneParser.parse("NLT", "0101000A001400Title")).toBeNull();
   const musicHarvest = { harvestMode: true, nlsCursorOffset: 0, totalListItemCount: 0, nlsLayerNumber: 0 };
   const musicHarvestHarness = makeParserHarness({ source: "net", subSource: "music-server", tuneInMenuState: null });
   const musicHarvestParser = new IscpCommandParser(
     musicHarvestHarness.getEntityId,
     musicHarvestHarness.stateReader,
-    musicHarvestHarness.deezerStoreApi,
-    musicHarvestHarness.tidalStoreApi,
-    musicHarvestHarness.tuneInStoreApi,
-    { getBrowseState: () => musicHarvest }
+    createParserEffects(
+      {
+        deezer: musicHarvestHarness.deezerStoreApi,
+        tidal: musicHarvestHarness.tidalStoreApi,
+        tuneInMenu: musicHarvestHarness.tuneInStoreApi,
+        musicServer: { getBrowseState: () => fakeMenuState(musicHarvest) }
+      },
+      testAvrContexts
+    ),
+    testAvrContexts
   );
   expect(musicHarvestParser.parse("NLT", "0101000A0014Title")).toBeNull();
 
@@ -698,10 +957,20 @@ it("IscpCommandParser covers status, level, navigation and source fallbacks", as
   expect(parser.parse("FLD", Buffer.from("Spotify / song", "utf8").toString("hex"))).toBeNull();
   expect(parser.parse("FLD", Buffer.from("Random text", "utf8").toString("hex"))).toBeNull();
   const fm = makeParserHarness({ source: "fm", subSource: "fm" });
-  const fmParser = new IscpCommandParser(fm.getEntityId, fm.stateReader, fm.deezerStoreApi, fm.tidalStoreApi, fm.tuneInStoreApi, musicServerStore);
+  const fmParser = new IscpCommandParser(
+    fm.getEntityId,
+    fm.stateReader,
+    createParserEffects({ deezer: fm.deezerStoreApi, tidal: fm.tidalStoreApi, tuneInMenu: fm.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
+  );
   expect(fmParser.parse("FLD", Buffer.from("StationAB", "utf8").toString("hex"))?.argument).toBe("Station");
   expect(fmParser.parse("FLD", Buffer.from("Spotify", "utf8").toString("hex"))).toBeNull();
   const cd = makeParserHarness({ source: "cd", subSource: "cd" });
-  const cdParser = new IscpCommandParser(cd.getEntityId, cd.stateReader, cd.deezerStoreApi, cd.tidalStoreApi, cd.tuneInStoreApi, musicServerStore);
+  const cdParser = new IscpCommandParser(
+    cd.getEntityId,
+    cd.stateReader,
+    createParserEffects({ deezer: cd.deezerStoreApi, tidal: cd.tidalStoreApi, tuneInMenu: cd.tuneInStoreApi, musicServer: musicServerStore }, testAvrContexts),
+    testAvrContexts
+  );
   expect(cdParser.parse("FLD", Buffer.from("Display1234", "utf8").toString("hex"))?.argument).toBe("Display");
 });

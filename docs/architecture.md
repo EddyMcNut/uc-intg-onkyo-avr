@@ -27,6 +27,43 @@ flowchart LR
 
 Outbound commands are queued by `EiscpDriver`. Inbound AVR events are parsed, emitted as `data` events, and applied to entity state by `CommandReceiver` and its processors.
 
+There is no polling: the integration only queries the AVR in response to an event (connection, subscription, input change, start of playback, a transient reply such as `N/A`), each such follow-up is capped, and no timer repeats by itself.
+
+### Detecting a dead connection without polling
+
+An AVR that loses mains power or network does not close the TCP connection: no FIN arrives, so the connection looks open for as long as the operating system keeps retrying (minutes). Commands written to it vanish while the entities stay available.
+
+The usual answer would be a heartbeat: TCP keep-alive, or a query every minute while the AVR is silent. Both keep sending for as long as the Remote is awake, which costs battery and radio wake-ups for nothing most of the time. Instead, `EiscpDriver` checks the connection only after it sent a command, because the AVR answers almost every command within ~50 ms (`PWR01` echoes `PWR01`, `MVLUP` reports the new volume):
+
+```mermaid
+sequenceDiagram
+  participant I as EiscpDriver
+  participant A as AVR
+  I->>A: command (e.g. MVLUP)
+  alt AVR sends anything within REPLY_TIMEOUT (5 s)
+    A-->>I: reply (or any other message)
+    Note over I: check ends
+  else nothing within 5 s
+    I->>A: PWRQSTN (one power query)
+    alt AVR answers
+      A-->>I: PWR00 / PWR01
+      Note over I: check ends (the command had no reply of its own)
+    else nothing within 5 s
+      Note over I: close the socket → connectionLost → ReconnectionManager (first attempt after 3 s)
+    end
+  end
+```
+
+- Any data from the AVR ends the check; a check already running covers further commands.
+- The power query keeps a command without a reply of its own from dropping a healthy connection: the connection is only closed when the AVR stays silent twice.
+- Nothing is sent while the integration is idle: no keep-alive, no timer.
+- Trade-off: a dead connection is found at the first command after it died. That command is lost; the next one works once the reconnect is done.
+
+The same pattern, an event-triggered follow-up with a cap, is used elsewhere:
+
+- AV info re-query (`CommandReceiver`): after a transient format such as `N/A`, at most 3 in a row.
+- AVR info document (NRI, `AvrInfoRefresh`): asked once at connect or setup save; asked again after 10 s only by an AVR that did not answer or whose answer still changed presets, inputs or settings (some AVRs first report an incomplete preset list), at most twice.
+
 ## Configuration and zones
 
 ### Schema
@@ -40,6 +77,12 @@ stored on the configured AVR-zone entries for compatibility with the current con
 but the setup flow applies the same settings to every configured zone belonging to that physical
 AVR. AVR-reported input catalogs and learned listening-mode names are also kept per physical AVR,
 not per zone.
+
+The options that choose which optional entities are created ("Create … entity?" on the last setup page) are
+described once, in `ENTITY_OPTIONS` (`configConstants.ts`): key, default, how a value is read and the message for one
+that cannot be read. Defaults, the config types, normalizing, validation, the setup prefill and both save paths are
+derived from it; the form texts are in `ENTITY_OPTION_FIELDS` (`setupFormBuilder.ts`), which the compiler keeps
+complete. A new entity option is one entry in each, plus its own use.
 
 During initial setup, the integration applies the default preferences. Users can configure them
 afterward through setup. When more than one physical AVR is configured, setup first asks which AVR
@@ -138,14 +181,17 @@ The command result means that the command was accepted or queued. The authoritat
 - `SetupHandler` — setup UI and configuration flow.
 - `EntityRegistrationCoordinator` — applies entity-registration policy.
 - `EntityRegistrar` — builds media players, sensors, selects and remotes.
+- `EntityPublisher` — (re-)registers entities and pushes option lists (input sources, tuner presets).
+- `AvrInfoApplier` — applies an AVR info reply: stores resolved settings, updates the entities that carry them.
+- `AvrInfoRefresh` — when to ask the AVR info (NRI) again: only while an AVR did not answer or its answer still changed something, at most twice.
 
 ### Connection / infrastructure layer
 
 - `ConnectCoordinator` — creates physical connections and zone instances.
-- `ConnectionManager` — owns physical AVR connections.
-- `ReconnectionManager` — retry and backoff scheduling.
+- `ConnectionManager` — owns physical AVR connections. Holds the reconnect of an AVR while setup's input-source probe talks to it: the AVR keeps one connection per source address, so reconnecting would drop the probe. Reports an AVR unavailable once per outage, not after every failed attempt.
+- `ReconnectionManager` — retry and backoff scheduling. Runs one reconnection round per AVR at a time (Remote connects and subscriptions during a round share its result); each attempt gets its own timeout and waits it out even when it fails at once (unreachable host).
 - `SetupInputSourceProbe` — temporary setup-time discovery/NRI connection.
-- `EiscpDriver` — TCP/UDP transport, framing, queues and lifecycle events.
+- `EiscpDriver` — TCP/UDP transport, framing, queues, lifecycle events and the reply check after commands.
 
 ### Domain / application behavior layer
 
@@ -156,6 +202,8 @@ The command result means that the command was accepted or queued. The authoritat
 - `AvrStateManager` — per-zone state and entity-state projection.
 - `EiscpCommandWorkflow` — TuneIn and network-service multi-command workflows.
 - `PlayMediaCommandHandler` — media-service playback decisions.
+- `BluetoothTxControl` (`bluetoothTransmitter.ts`, one per AVR in its `AvrContext`) — the Bluetooth transmitter setting (setup command `sBTC`): one change at a time, confirmed by asking the AVR right after the change (queue threshold) and then every second (at most 4 checks), since the AVR reports no change by itself; used by its select entity and its simple commands.
+- `NumberEntityHandler` — the optional number entities (tone, vocal, temporary center and subwoofer level): `NUMBER_SETTINGS` in `numberEntities.ts` holds each one's range, step and eISCP encoding; reports reach them through `CommandReceiver`, next to the sensors of the same values.
 
 ### Protocol / pure-function layer
 
@@ -164,10 +212,13 @@ The command result means that the command was accepted or queued. The authoritat
 - `eiscp-mappings.ts` / `eiscp-commands.ts` — command and value definitions.
 - `zoneMappings.ts` — zone-specific command prefixes.
 - `audioFormatClassifier.ts`, `menuEntryParser.ts`, `eiscp-multi-zone.ts` — isolated parsing and transformation helpers.
+- `volumeConversion.ts` — slider position ↔ AVR display value ↔ ISCP volume, and the volume sensor's dB display.
+- `tunerPresetRecall.ts` — maps a Tuner Presets option to the `PRS` slot command.
 
 ### State and service modules
 
 - `avrInfoStore`, `inputSourceStore`, `tunerPresetStore` — learned AVR data.
+- `NetPathTracker` — where the AVR is in each network service's menu, taken from its list headers; the basis for the title-path media ids.
 - TuneIn, Tidal, Deezer and Music Server browser modules — service-specific browsing state and behavior.
 - `ZoneAgnosticMediaStateStore` and `ZoneMediaRenderer` — shared playback metadata and artwork.
 

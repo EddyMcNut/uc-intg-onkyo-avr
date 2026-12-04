@@ -1,48 +1,53 @@
 /*jslint node:true nomen:true*/
 "use strict";
+import type { MediaBrowser } from "./mediaBrowser.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { Select, SelectStates } from "@unfoldedcircle/integration-api";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { ALL_SIMPLE_COMMANDS } from "./simpleCommands.js";
 import { getCompatibleListeningModes } from "./listeningModeFilters.js";
-import { ConfigManager, buildEntityId, buildPhysicalAvrId } from "./configManager.js";
+import { findAvrConfig, type ConfigStore } from "./configManager.js";
+import { AVR_DEFAULTS, buildPhysicalAvrId } from "./configConstants.js";
 import { getAvrSourceCatalog } from "./avrSourceCatalog.js";
 import { getEffectiveInputSourceOptions } from "./inputSourceResolver.js";
-import { getTunerPresetNames } from "./tunerPresetStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import { parseTunerPresetMode } from "./configConstants.js";
 import { getLearnedListeningModes } from "./learnedListeningModeStore.js";
 import { displayListeningModeName, resolveListeningModes } from "./listeningModePreferences.js";
 import { getKnownListeningModes } from "./listeningModePreferences.js";
 import {
-  browseMedia,
   isTidalMainMenuRequest,
   isTidalBackRequest,
-  resolveTidalMenuOption,
   TIDAL_BACK_ID,
   TIDAL_ROOT_ID,
   TIDAL_ROOT_TYPE,
   isDeezerMainMenuRequest,
   isDeezerBackRequest,
-  resolveDeezerMenuOption,
   DEEZER_BACK_ID,
   DEEZER_ROOT_ID,
   DEEZER_ROOT_TYPE,
   isMusicServerMainMenuRequest,
   isMusicServerBackRequest,
-  resolveMusicServerMenuOption,
   MUSIC_SERVER_BACK_ID,
   MUSIC_SERVER_ROOT_ID,
   MUSIC_SERVER_ROOT_TYPE
 } from "./mediaBrowser.js";
 import { createMenuBrowseHandler } from "./menuBrowseHandler.js";
-import { listTidalMenuOptions, resetTidalBrowseState, getTidalBrowseState } from "./tidalBrowserStore.js";
-import { listDeezerMenuOptions, resetDeezerBrowseState, getDeezerBrowseState } from "./deezerBrowserStore.js";
-import { listMusicServerMenuOptions, resetMusicServerBrowseState, getMusicServerBrowseState } from "./musicServerBrowserStore.js";
+import { createNumberEntities } from "./numberEntities.js";
+import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
+import { tidalStore } from "./tidalBrowserStore.js";
+import { deezerStore } from "./deezerBrowserStore.js";
+import { musicServerStore } from "./musicServerBrowserStore.js";
 import { TuneInBrowseHandler } from "./tuneInBrowseHandler.js";
+import { DEEZER_SERVICE_ID, MUSIC_SERVER_SERVICE_ID, TIDAL_SERVICE_ID } from "./browseServiceContract.js";
 import { SELECT_SUFFIXES } from "./sensorSuffixes.js";
 import { DIRAC_OPTION_LABELS } from "./diracSelect.js";
 import { createRemoteEntity as buildRemoteEntity } from "./remoteEntity.js";
 import type { AvrStateApi } from "./types.js";
+import log from "./loggers.js";
+import { BLUETOOTH_TX_OPTIONS } from "./bluetoothTransmitter.js";
+
+const logSource = "entityRegistrar:";
 
 type CmdHandlerFn = (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
 type RawSendFn = (cmd: string) => Promise<void>;
@@ -60,22 +65,29 @@ type EntityBrowseHandler = {
 export default class EntityRegistrar {
   private readonly browseHandlers: EntityBrowseHandler[];
 
-  constructor(private readonly avrStateApi: AvrStateApi) {
+  constructor(
+    private readonly avrStateApi: AvrStateApi,
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly mediaBrowser: MediaBrowser,
+    private readonly configStore: Pick<ConfigStore, "get" | "save">
+  ) {
     this.browseHandlers = [
-      new TuneInBrowseHandler(avrStateApi),
+      new TuneInBrowseHandler(avrStateApi, avrContexts, this.mediaBrowser, this.configStore),
       createMenuBrowseHandler({
         providerLabel: "Tidal",
         logSource: "tidalBrowseHandler:",
         rootId: TIDAL_ROOT_ID,
         rootType: TIDAL_ROOT_TYPE,
         backId: TIDAL_BACK_ID,
-        browseMedia,
+        browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isTidalMainMenuRequest,
         isBackRequest: isTidalBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveTidalMenuOption(mediaId, mediaType),
-        resetState: resetTidalBrowseState,
-        getBrowseState: getTidalBrowseState,
-        listMenuItems: listTidalMenuOptions,
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.tidal.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(TIDAL_SERVICE_ID, segment),
+        resetState: (entityId) => tidalStore.resetState(entityId, this.avrContexts),
+        getBrowseState: (entityId) => tidalStore.getBrowseState(entityId, this.avrContexts),
+        listMenuItems: (entityId) => tidalStore.listOptions(entityId, this.avrContexts),
+        getMenuDelay: (entityId) => this.getMenuDelay(entityId),
         waitForMenuStableBeforeHarvest: false,
         waitForXmlResponse: true,
         isServiceActive: (entityId) => !this.avrStateApi || this.avrStateApi.getSubSource(entityId) === "tidal"
@@ -86,13 +98,15 @@ export default class EntityRegistrar {
         rootId: DEEZER_ROOT_ID,
         rootType: DEEZER_ROOT_TYPE,
         backId: DEEZER_BACK_ID,
-        browseMedia,
+        browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isDeezerMainMenuRequest,
         isBackRequest: isDeezerBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveDeezerMenuOption(mediaId, mediaType),
-        resetState: resetDeezerBrowseState,
-        getBrowseState: getDeezerBrowseState,
-        listMenuItems: listDeezerMenuOptions,
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.deezer.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(DEEZER_SERVICE_ID, segment),
+        resetState: (entityId) => deezerStore.resetState(entityId, this.avrContexts),
+        getBrowseState: (entityId) => deezerStore.getBrowseState(entityId, this.avrContexts),
+        listMenuItems: (entityId) => deezerStore.listOptions(entityId, this.avrContexts),
+        getMenuDelay: (entityId) => this.getMenuDelay(entityId),
         isServiceActive: (entityId) => !this.avrStateApi || this.avrStateApi.getSubSource(entityId) === "deezer",
         waitForXmlResponse: true,
         waitForMenuStableBeforeHarvest: false
@@ -103,13 +117,15 @@ export default class EntityRegistrar {
         rootId: MUSIC_SERVER_ROOT_ID,
         rootType: MUSIC_SERVER_ROOT_TYPE,
         backId: MUSIC_SERVER_BACK_ID,
-        browseMedia,
+        browseMedia: (entityId, options) => this.mediaBrowser.browseMedia(entityId, options),
         isMainMenuRequest: isMusicServerMainMenuRequest,
         isBackRequest: isMusicServerBackRequest,
-        resolveMenuOption: (mediaId, mediaType) => resolveMusicServerMenuOption(mediaId, mediaType),
-        resetState: resetMusicServerBrowseState,
-        getBrowseState: getMusicServerBrowseState,
-        listMenuItems: listMusicServerMenuOptions,
+        resolveMenuOption: (entityId, mediaId, mediaType) => this.mediaBrowser.services.musicServer.resolveMenuOption(entityId, mediaId, mediaType),
+        noteFolderOpened: (entityId, segment) => this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(MUSIC_SERVER_SERVICE_ID, segment),
+        resetState: (entityId) => musicServerStore.resetState(entityId, this.avrContexts),
+        getBrowseState: (entityId) => musicServerStore.getBrowseState(entityId, this.avrContexts),
+        listMenuItems: (entityId) => musicServerStore.listOptions(entityId, this.avrContexts),
+        getMenuDelay: (entityId) => this.getMenuDelay(entityId),
         waitForMenuStableBeforeHarvest: (entityId) => this.isLegacyNetworkNavigation(entityId),
         waitForXmlResponse: true,
         isServiceActive: (entityId) => !this.avrStateApi || this.avrStateApi.getSubSource(entityId) === "music-server"
@@ -118,15 +134,16 @@ export default class EntityRegistrar {
   }
 
   private isLegacyNetworkNavigation(entityId: string): boolean {
-    const cfg = ConfigManager.get();
-    const avr = cfg?.avrs?.find((candidate) => buildEntityId(candidate.model, candidate.ip, candidate.zone) === entityId);
-    return avr?.networkNavigationMode === "legacy";
+    return findAvrConfig(this.configStore, entityId)?.networkNavigationMode === "legacy";
+  }
+
+  private getMenuDelay(entityId: string): number {
+    return findAvrConfig(this.configStore, entityId)?.netMenuDelay ?? AVR_DEFAULTS.netMenuDelay;
   }
 
   // Build a user-facing base name from an AVR entry id. Input format is typically: "MODEL HOST ZONE". Long style keeps the full entry, short style omits HOST (IP/hostname).
   private getDisplayBaseName(avrEntry: string): string {
-    const cfg = ConfigManager.get();
-    const match = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === avrEntry);
+    const match = findAvrConfig(this.configStore, avrEntry);
     const entityNameStyle = match?.entityNameStyle ?? "long";
     if (entityNameStyle !== "short") {
       return avrEntry;
@@ -156,11 +173,11 @@ export default class EntityRegistrar {
     // If avrEntry provided and config contains user-specified options, return them
     if (avrEntry) {
       try {
-        const cfg = ConfigManager.get();
+        const cfg = this.configStore.get();
         if (cfg && Array.isArray(cfg.avrs)) {
-          const match = cfg.avrs.find((a) => buildEntityId(a.model, a.ip, a.zone) === avrEntry);
+          const match = findAvrConfig(this.configStore, avrEntry);
           if (match?.listeningModes) {
-            const learned = getLearnedListeningModes(avrEntry, this.avrStateApi.getSource(avrEntry), audioFormat ?? "");
+            const learned = getLearnedListeningModes(this.configStore, avrEntry, this.avrStateApi.getSource(avrEntry), audioFormat ?? "");
             return resolveListeningModes(match.listeningModes, learned);
           }
         }
@@ -170,7 +187,7 @@ export default class EntityRegistrar {
     }
 
     if (avrEntry && audioFormat) {
-      const learned = getLearnedListeningModes(avrEntry, this.avrStateApi.getSource(avrEntry), audioFormat);
+      const learned = getLearnedListeningModes(this.configStore, avrEntry, this.avrStateApi.getSource(avrEntry), audioFormat);
       if (learned.length > 0) {
         return learned.map((mode) => mode.name).sort((a, b) => a.localeCompare(b));
       }
@@ -227,12 +244,31 @@ export default class EntityRegistrar {
         deviceClass: uc.MediaPlayerDeviceClasses.Receiver,
         options: {
           volume_steps: volumeScale,
-          simple_commands: ALL_SIMPLE_COMMANDS
+          simple_commands: ALL_SIMPLE_COMMANDS,
+          // Browse always returns title-path ids (bit 0; see titlePathIds.ts). Not declaring it means UC's default 5
+          // (bit 0 + bit 2); there is no search, so bit 2 is left out.
+          [uc.MediaPlayerOptions.StableIdSupport]: uc.StableIdSupport.BrowseAlwaysStableIds
         }
       }
     );
     if (cmdHandler) mediaPlayerEntity.setCmdHandler(cmdHandler);
-    mediaPlayerEntity.browse = async (options: uc.BrowseOptions) => {
+    // Never rejects, for the same reason as the command handler: the Integration API awaits browse without a catch.
+    const browse = async (options: uc.BrowseOptions) => {
+      try {
+        return await browseUnguarded(options);
+      } catch (err) {
+        log.error("%s [%s] browse failed: %s", logSource, avrEntry, err);
+        return uc.StatusCodes.ServerError;
+      }
+    };
+    const browseUnguarded = async (options: uc.BrowseOptions) => {
+      // A title-path id the list the AVR shows cannot serve (a saved id, used while the AVR shows another list or
+      // service): navigate there first.
+      const target = pathTargetOf(options.media_id);
+      if (target && (options.paging?.offset ?? 0) === 0 && !isNavigating(avrEntry)) {
+        const navigation = createPathNavigationContext(avrEntry, mediaPlayerEntity.browse!, this.avrStateApi, this.avrContexts);
+        if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
+      }
       for (const handler of this.browseHandlers) {
         const result = await handler.browse(avrEntry, options, mediaPlayerEntity, cmdHandler, rawSend);
         if (result !== undefined) {
@@ -240,8 +276,9 @@ export default class EntityRegistrar {
         }
       }
 
-      return browseMedia(avrEntry, options);
+      return this.mediaBrowser.browseMedia(avrEntry, options);
     };
+    mediaPlayerEntity.browse = browse;
     return mediaPlayerEntity;
   }
 
@@ -313,15 +350,15 @@ export default class EntityRegistrar {
   getInputSelectorOptions(avrEntry?: string): string[] {
     if (avrEntry) {
       try {
-        const cfg = ConfigManager.get();
+        const cfg = this.configStore.get();
         if (cfg && Array.isArray(cfg.avrs)) {
-          const match = cfg.avrs.find((a) => buildEntityId(a.model, a.ip, a.zone) === avrEntry);
+          const match = findAvrConfig(this.configStore, avrEntry);
           if (match) {
             const sliMappings = eiscpMappings.value_mappings.SLI;
             const builtInOptions = Object.keys(sliMappings)
               .filter((key) => !["up", "down", "query"].includes(key))
               .sort();
-            return getEffectiveInputSourceOptions(match, buildPhysicalAvrId(match.model, match.ip), builtInOptions);
+            return getEffectiveInputSourceOptions(match, buildPhysicalAvrId(match.model, match.ip), builtInOptions, this.avrContexts);
           }
         }
       } catch {
@@ -359,11 +396,10 @@ export default class EntityRegistrar {
   // leaves the select with: an empty option list rather than a made-up set of stations.
   getTunerPresetOptions(avrEntry: string): string[] {
     try {
-      const cfg = ConfigManager.get();
-      const match = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === avrEntry);
+      const match = findAvrConfig(this.configStore, avrEntry);
       if (match) {
         const mode = parseTunerPresetMode(match.createTunerPresets) === "preset-order" ? "preset-order" : "alphabetical";
-        return getTunerPresetNames(buildPhysicalAvrId(match.model, match.ip), mode);
+        return this.avrContexts.get(buildPhysicalAvrId(match.model, match.ip)).tunerPresets.names(mode);
       }
     } catch {
       // ignore and show no options
@@ -397,15 +433,32 @@ export default class EntityRegistrar {
 
   private getReportedRemoteInputNames(avrEntry: string): string[] | undefined {
     try {
-      const cfg = ConfigManager.get()?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === avrEntry);
+      const cfg = findAvrConfig(this.configStore, avrEntry);
       if (!cfg?.useAvrReportedInputs) return undefined;
-      const catalog = getAvrSourceCatalog(avrEntry);
+      const catalog = getAvrSourceCatalog(avrEntry, this.avrContexts);
       if (!catalog.complete) return undefined;
       const names = catalog.sources.map((input) => input.name);
       return names.length > 0 ? names : undefined;
     } catch {
       return undefined;
     }
+  }
+
+  // Number entities for tone and levels — optional (createNumberEntities config), see numberEntities.ts.
+  createNumberEntities(avrEntry: string, cmdHandler: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): uc.Entity[] {
+    return createNumberEntities(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
+  }
+
+  // Bluetooth transmitter select entity — optional (createBluetoothTxSelectEntity config), see bluetoothTransmitter.ts.
+  // The current option stays empty until the AVR reports the setting.
+  createBluetoothTxSelectEntity(avrEntry: string, cmdHandler?: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): Select {
+    const selectEntity = new Select(
+      `${avrEntry}${SELECT_SUFFIXES.bluetoothTx}`,
+      { en: `${this.getDisplayBaseName(avrEntry)} Bluetooth transmitter` },
+      { attributes: { state: SelectStates.On, current_option: "", options: Object.values(BLUETOOTH_TX_OPTIONS) } }
+    );
+    if (cmdHandler) selectEntity.setCmdHandler(cmdHandler);
+    return selectEntity;
   }
 
   // Dirac select entity — optional (createDiracSelectEntity config). Options are fixed, see diracSelect.ts.

@@ -1,11 +1,14 @@
 /*jslint node:true nomen:true*/
 "use strict";
+import type { MediaBrowser } from "./mediaBrowser.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import * as uc from "@unfoldedcircle/integration-api";
-import { browseMedia, TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_ID, TUNEIN_MENU_ROOT_TYPE } from "./mediaBrowser.js";
+import { TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_ID, TUNEIN_MENU_ROOT_TYPE } from "./mediaBrowser.js";
+import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
 import { listTuneInMenuOptions, getTuneInMenuBrowseState, resetTuneInMenuBrowseState } from "./tuneInMenuStore.js";
-import { looksLikeTuneInDirectory } from "./tuneInFilters.js";
-import { ConfigManager, AVR_DEFAULTS, buildEntityId } from "./configManager.js";
-import type { AvrStateApi } from "./types.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
+import { AVR_DEFAULTS } from "./configConstants.js";
+import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
 import { MenuBrowseHandlerBase } from "./menuBrowseHandlerBase.js";
 import { delay, toHex } from "./utils.js";
@@ -14,53 +17,6 @@ const logSource = "tuneInBrowseHandler:";
 
 type CmdHandlerFn = (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
 type RawSendFn = (cmd: string) => Promise<void>;
-
-type TuneInMenuSelection = {
-  menuIndex: number;
-  title: string;
-  mediaId: string;
-  isBrowsable: boolean;
-};
-
-function isTuneInFullMenuEntity(entityId: string): boolean {
-  const cfg = ConfigManager.get();
-  const avr = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === entityId);
-  return String(avr?.tuneinMenuStyle ?? "").toLowerCase() === "full";
-}
-
-function getMenuDelay(entityId: string): number {
-  const cfg = ConfigManager.get();
-  const avr = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === entityId);
-  return avr?.netMenuDelay ?? AVR_DEFAULTS.netMenuDelay;
-}
-
-function resolveTuneInMenuSelection(entityId: string, mediaId?: string, mediaType?: string): TuneInMenuSelection | undefined {
-  if (!mediaId) {
-    return undefined;
-  }
-  if (mediaType !== undefined && mediaType !== TUNEIN_MENU_ROOT_TYPE) {
-    return undefined;
-  }
-
-  const match = mediaId.match(/^tunein:menu:(\d+):(.+)$/);
-  if (!match) {
-    return undefined;
-  }
-
-  const menuIndex = parseInt(match[1], 10);
-  if (isNaN(menuIndex) || menuIndex < 1) {
-    return undefined;
-  }
-
-  const decodedTitle = decodeURIComponent(match[2]);
-  const option = listTuneInMenuOptions(entityId).find((item) => item.menuIndex === menuIndex);
-  return {
-    menuIndex,
-    title: decodedTitle,
-    mediaId,
-    isBrowsable: option?.isBrowsable ?? looksLikeTuneInDirectory(decodedTitle)
-  };
-}
 
 export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   protected readonly logSource = logSource;
@@ -74,9 +30,11 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   private tuneInListSequence = 0;
 
   private isLegacyNavigation(entityId: string): boolean {
-    const cfg = ConfigManager.get();
-    const avr = cfg?.avrs?.find((candidate) => buildEntityId(candidate.model, candidate.ip, candidate.zone) === entityId);
-    return avr?.networkNavigationMode === "legacy";
+    return findAvrConfig(this.configSource, entityId)?.networkNavigationMode === "legacy";
+  }
+
+  private isTuneInFullMenuEntity(entityId: string): boolean {
+    return String(findAvrConfig(this.configSource, entityId)?.tuneinMenuStyle ?? "").toLowerCase() === "full";
   }
 
   private async waitForTuneInMenu(entityId: string, menuDelay: number): Promise<void> {
@@ -92,12 +50,17 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
 
     // v0.8.10: NLS supplies the first display window, then NLAL fills the
     // remaining rows, probing adjacent layers on older receivers.
-    const state = getTuneInMenuBrowseState(entityId);
+    const state = getTuneInMenuBrowseState(entityId, this.avrContexts);
     if (!state || state.harvestMode || state.totalListItemCount <= this.getContiguousItemCount(entityId)) return;
-    const menuDelay = getMenuDelay(entityId);
+    const menuDelay = this.getMenuDelay(entityId);
     const scanDelay = Math.max(150, Math.min(Math.floor(menuDelay / 3), 400));
     const knownLayer = state.nlsLayerNumber;
-    const layers = knownLayer > 0 ? [knownLayer, knownLayer - 1, knownLayer + 1].filter((layer) => layer > 0).map((layer) => toHex(layer, 2)) : ["02", "01", "03"];
+    // The NLT names the list's layer: ask that one and wait for its reply. The AVR answers a whole list in one page,
+    // which takes time (156 stations: ~1.07 s); without waiting, the Remote was answered with the 9 NLS rows just
+    // before the reply came, and the neighbouring layers only got error replies. Probing
+    // the neighbours stays for an unknown layer (older receivers, v0.8.10).
+    const layers = knownLayer > 0 ? [toHex(knownLayer, 2)] : ["02", "01", "03"];
+    const replyTimeout = (items: number) => Math.min(10000, 500 + 10 * items);
     const generation = state.harvestGeneration;
     state.harvestMode = true;
     try {
@@ -108,8 +71,11 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
         lastContiguous = contiguous;
         for (const layer of layers) {
           if (state.harvestGeneration !== generation) return;
+          const previousXmlResponseSequence = state.xmlResponseSequence ?? 0;
           await rawSend(`NLAL${this.nextListSequence()}${layer}${toHex(this.getContiguousItemCount(entityId), 4)}03E7`);
-          await delay(scanDelay);
+          // The AVR may answer with the whole list (Dublin: offset 0, 156 items), so allow for all of it.
+          if (knownLayer > 0) await this.waitForXmlResponseSequence(entityId, previousXmlResponseSequence, replyTimeout(state.totalListItemCount));
+          else await delay(scanDelay);
           if (this.getContiguousItemCount(entityId) >= state.totalListItemCount) return;
         }
         await delay(scanDelay);
@@ -120,7 +86,12 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
     }
   }
 
-  constructor(private readonly avrStateApi: AvrStateApi) {
+  constructor(
+    private readonly avrStateApi: AvrStateView,
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly mediaBrowser: MediaBrowser,
+    private readonly configSource: ConfigSource
+  ) {
     super();
   }
 
@@ -131,19 +102,19 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   }
 
   protected getMenuState(entityId: string) {
-    return getTuneInMenuBrowseState(entityId);
+    return getTuneInMenuBrowseState(entityId, this.avrContexts);
   }
 
   protected listMenuItems(entityId: string) {
-    return listTuneInMenuOptions(entityId);
+    return listTuneInMenuOptions(entityId, this.avrContexts);
   }
 
   protected getMenuDelay(entityId: string): number {
-    return getMenuDelay(entityId);
+    return findAvrConfig(this.configSource, entityId)?.netMenuDelay ?? AVR_DEFAULTS.netMenuDelay;
   }
 
   protected getContiguousItemCount(entityId: string): number {
-    const state = getTuneInMenuBrowseState(entityId);
+    const state = getTuneInMenuBrowseState(entityId, this.avrContexts);
     if (!state || state.optionsByMenuIndex.size === 0) return 0;
 
     const keys = [...state.optionsByMenuIndex.keys()].sort((a, b) => a - b);
@@ -164,21 +135,32 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
   ): Promise<uc.StatusCodes | uc.BrowseResult | undefined> {
     if (!cmdHandler) return undefined;
 
-    if (!isTuneInFullMenuEntity(entityId) || this.avrStateApi.getSubSource(entityId) !== "tunein") {
+    if (!this.isTuneInFullMenuEntity(entityId) || this.avrStateApi.getSubSource(entityId) !== "tunein") {
       return undefined;
     }
 
-    const selection = resolveTuneInMenuSelection(entityId, options.media_id, options.media_type);
+    const selection = this.mediaBrowser.services.tuneIn.resolveMenuOption(entityId, options.media_id, options.media_type ?? TUNEIN_MENU_ROOT_TYPE);
     const isBackRequest = options.media_id === TUNEIN_MENU_BACK_ID && (options.media_type === undefined || options.media_type === TUNEIN_MENU_ROOT_TYPE);
     const isExplicitMainMenuSelection = options.media_id === TUNEIN_MENU_ROOT_ID && options.media_type === TUNEIN_MENU_ROOT_TYPE;
     const isRootRequest = !options.media_id || isExplicitMainMenuSelection;
-    const menuDelay = getMenuDelay(entityId);
+    const menuDelay = this.getMenuDelay(entityId);
+
+    // The Remote pages a list with the id it was opened with. For Back and Main Menu, navigating (or reloading the
+    // root) again on a later page moves the AVR one more level; the page comes from the list already
+    // loaded, as for a folder id.
+    if ((isBackRequest || isExplicitMainMenuSelection) && (options.paging?.offset ?? 0) > 0) {
+      return this.mediaBrowser.browseMedia(entityId, {
+        ...options,
+        media_id: TUNEIN_MENU_ROOT_ID,
+        media_type: TUNEIN_MENU_ROOT_TYPE
+      });
+    }
 
     if (isBackRequest && cmdHandler) {
-      const menuDelay = getMenuDelay(entityId);
+      const menuDelay = this.getMenuDelay(entityId);
       log.info("%s [%s] sending TuneIn Back command to AVR", logSource, entityId);
-      resetTuneInMenuBrowseState(entityId);
-      const backBrowseState = getTuneInMenuBrowseState(entityId);
+      resetTuneInMenuBrowseState(entityId, this.avrContexts);
+      const backBrowseState = getTuneInMenuBrowseState(entityId, this.avrContexts);
       if (backBrowseState) {
         backBrowseState.showMainMenuShortcut = true;
         backBrowseState.listModeActive = true;
@@ -191,7 +173,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
       if (rawSend) {
         await this.harvestListItems(entityId, rawSend);
       }
-      return browseMedia(entityId, {
+      return this.mediaBrowser.browseMedia(entityId, {
         ...options,
         media_id: TUNEIN_MENU_ROOT_ID,
         media_type: TUNEIN_MENU_ROOT_TYPE
@@ -200,9 +182,9 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
 
     if (isRootRequest) {
       if (isExplicitMainMenuSelection) {
-        resetTuneInMenuBrowseState(entityId);
+        resetTuneInMenuBrowseState(entityId, this.avrContexts);
       }
-      const state = getTuneInMenuBrowseState(entityId);
+      const state = getTuneInMenuBrowseState(entityId, this.avrContexts);
       if (state) {
         state.browseListFrozen = false;
         if (isExplicitMainMenuSelection) {
@@ -222,7 +204,16 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
           await this.harvestListItems(entityId, rawSend);
         }
       }
-      return browseMedia(entityId, {
+      return this.mediaBrowser.browseMedia(entityId, {
+        ...options,
+        media_id: TUNEIN_MENU_ROOT_ID,
+        media_type: TUNEIN_MENU_ROOT_TYPE
+      });
+    }
+
+    // A title-path id of the list shown itself (the Remote paging it): nothing to select.
+    if (selection?.isCurrentList) {
+      return this.mediaBrowser.browseMedia(entityId, {
         ...options,
         media_id: TUNEIN_MENU_ROOT_ID,
         media_type: TUNEIN_MENU_ROOT_TYPE
@@ -234,12 +225,14 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
         // A new TuneIn folder is a new XML context. Clear the previous
         // folder before harvesting so NLAL starts at offset 0 instead of
         // appending to the old menu.
-        resetTuneInMenuBrowseState(entityId);
+        resetTuneInMenuBrowseState(entityId, this.avrContexts);
       }
-      const browseState = getTuneInMenuBrowseState(entityId);
+      const browseState = getTuneInMenuBrowseState(entityId, this.avrContexts);
       if (browseState) browseState.showMainMenuShortcut = true;
 
       if ((options.paging?.offset ?? 0) === 0) {
+        if (selection.isBrowsable && selection.segment) this.avrContexts.forEntity(entityId)?.netPaths.noteFolderOpened(TUNEIN_SERVICE_ID, selection.segment);
+        // The positional id: the list may have been reset above, so a title path could not be found in it any more.
         await cmdHandler(mediaPlayerEntity, uc.MediaPlayerCommands.PlayMedia, {
           media_id: selection.mediaId,
           media_type: TUNEIN_MENU_ROOT_TYPE
@@ -254,7 +247,7 @@ export class TuneInBrowseHandler extends MenuBrowseHandlerBase {
         }
       }
 
-      return browseMedia(entityId, {
+      return this.mediaBrowser.browseMedia(entityId, {
         ...options,
         media_id: TUNEIN_MENU_ROOT_ID,
         media_type: TUNEIN_MENU_ROOT_TYPE

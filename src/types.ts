@@ -2,10 +2,11 @@
 "use strict";
 
 import * as uc from "@unfoldedcircle/integration-api";
-import { EiscpDriver, EiscpConfig } from "./eiscp.js";
+import { EiscpDriver } from "./eiscp.js";
+import type { EiscpConfig } from "./eiscpTypes.js";
 import { CommandSender as CommandSenderClass } from "./commandSender.js";
 import { CommandReceiver as CommandReceiverClass } from "./commandReceiver.js";
-import { AvrConfig, IntegrationConfig } from "./configManager.js";
+import { AvrConfig, IntegrationConfig } from "./configConstants.js";
 
 export type EiscpInstance = EiscpDriver;
 export type CommandSender = CommandSenderClass;
@@ -49,9 +50,8 @@ export interface ICommandReceiver {
   maybeUpdateImage(entityId: string, force?: boolean): Promise<void>;
 }
 
-// DIP: AvrStateApi interface for per-entity state management. Injected instead of using avrStateManager singleton.
-export interface AvrStateApi {
-  // Query methods
+// Reading the per-entity AVR state. Components that only look at the state depend on this, not on AvrStateApi.
+export interface AvrStateView {
   getSource(entityId: string): string;
   getSubSource(entityId: string): string;
   getVolume(entityId: string): number;
@@ -62,16 +62,20 @@ export interface AvrStateApi {
   getEntitiesBySource(source: string): string[];
   getEntitiesBySourceAndSubSource(source: string, subSource: string): string[];
   getEntitiesByPhysicalAvrAndSource(physicalAvrId: string, source: string): string[];
+  isServiceEntryPending(entityId: string, serviceId: string): boolean;
+}
 
-  // State mutation methods
+// The per-entity AVR state with its changes. The driver creates one AvrStateManager and injects it. Some changes also
+// update the Remote's entities when given the driver (`driver` parameters).
+export interface AvrStateApi extends AvrStateView {
   setAudioFormat(entityId: string, audioFormat: string): boolean;
   setPowerState(entityId: string, powerState: string, driver?: uc.IntegrationAPI): boolean;
   setVolume(entityId: string, volume: number): boolean;
   setSource(entityId: string, source: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean;
   setSubSource(entityId: string, subSource: string, eiscpInstance?: EiscpDriver, zone?: string, _driver?: uc.IntegrationAPI): boolean;
   setPlaybackStatus(entityId: string, playbackStatus: string, driver?: uc.IntegrationAPI): boolean;
-
-  // Utility methods
+  markServiceEntryPending(entityId: string, serviceId: string): void;
+  clearServiceEntryPending(entityId: string): void;
   clearState(entityId: string): void;
   clearAllState(): void;
   applyMediaPlayerState(entityId: string, driver?: uc.IntegrationAPI): void;

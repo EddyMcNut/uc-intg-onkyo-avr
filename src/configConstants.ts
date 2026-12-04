@@ -176,6 +176,72 @@ export function resolveVolumeScale(raw: unknown): number {
   return isNaN(parsed) || parsed <= 0 ? VOLUME_SCALE_FALLBACK : parsed;
 }
 
+// The setup options that choose which optional entities are created for an AVR. Each one is described here once:
+// its key (the config key and the setup form field id), default, how it is read from a config file, setup form or
+// backup, and the message for a value that cannot be read. Defaults, types, normalizing, validation and the setup
+// flow all go through this table; the setup form's texts for each option are in setupFormBuilder.ts
+// (ENTITY_OPTION_FIELDS, which the compiler keeps complete). Table order is the order on the setup page.
+interface EntityOptionSpec<T> {
+  default: T;
+  parse: (raw: unknown) => T;
+  // Whether a value from a payload can be read at all; unset (undefined) is always fine.
+  accepts: (raw: unknown) => boolean;
+  error: string;
+}
+
+function booleanOption(key: string, defaultValue: boolean): EntityOptionSpec<boolean> {
+  return {
+    default: defaultValue,
+    parse: (raw) => parseBoolean(raw, defaultValue),
+    accepts: (raw) => typeof raw === "boolean" || typeof raw === "string",
+    error: `${key} must be boolean`
+  };
+}
+
+const TUNER_PRESET_MODE_SPELLINGS = ["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"];
+
+function tunerPresetOption(defaultValue: TunerPresetMode): EntityOptionSpec<TunerPresetMode> {
+  return {
+    default: defaultValue,
+    parse: (raw) => parseTunerPresetMode(raw ?? defaultValue),
+    // Legacy booleans are accepted (true = alphabetical, false = none).
+    accepts: (raw) => typeof raw === "boolean" || TUNER_PRESET_MODE_SPELLINGS.includes(String(raw).toLowerCase()),
+    error: 'createTunerPresets must be "alphabetical", "preset-order", or "none"'
+  };
+}
+
+export const ENTITY_OPTIONS = {
+  createRemoteEntity: booleanOption("createRemoteEntity", true),
+  createSensors: booleanOption("createSensors", true),
+  createTunerPresets: tunerPresetOption("alphabetical"),
+  createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
+  createBluetoothTxSelectEntity: booleanOption("createBluetoothTxSelectEntity", true),
+  createNumberEntities: booleanOption("createNumberEntities", true)
+};
+
+export type EntityOptionKey = keyof typeof ENTITY_OPTIONS;
+export type EntityOptionValues = { [K in EntityOptionKey]: (typeof ENTITY_OPTIONS)[K]["default"] };
+export const ENTITY_OPTION_KEYS = Object.keys(ENTITY_OPTIONS) as EntityOptionKey[];
+
+function entityOptionDefaults(): EntityOptionValues {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, ENTITY_OPTIONS[key].default])) as EntityOptionValues;
+}
+
+// Every entity option read from untyped input; anything unset or unusable becomes the option's default.
+export function parseEntityOptions(raw: Partial<Record<EntityOptionKey, unknown>>): EntityOptionValues {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, ENTITY_OPTIONS[key].parse(raw[key])])) as EntityOptionValues;
+}
+
+// Messages for entity options in a payload that cannot be read.
+export function entityOptionErrors(raw: Partial<Record<EntityOptionKey, unknown>>): string[] {
+  return ENTITY_OPTION_KEYS.filter((key) => raw[key] !== undefined && !ENTITY_OPTIONS[key].accepts(raw[key])).map((key) => ENTITY_OPTIONS[key].error);
+}
+
+// Just the entity options of a config (unset ones stay unset).
+export function pickEntityOptions(source: Partial<Record<EntityOptionKey, unknown>> | undefined): Partial<Record<EntityOptionKey, unknown>> {
+  return Object.fromEntries(ENTITY_OPTION_KEYS.map((key) => [key, source?.[key]]));
+}
+
 // Default values for AVR configuration
 export const AVR_DEFAULTS = {
   queueThreshold: DEFAULT_QUEUE_THRESHOLD,
@@ -185,10 +251,7 @@ export const AVR_DEFAULTS = {
   volumeDisplay: "absolute",
   adjustVolumeDispl: true,
   entityNameStyle: "short",
-  createSensors: true,
-  createTunerPresets: "alphabetical",
-  createRemoteEntity: true,
-  createDiracSelectEntity: true,
+  ...entityOptionDefaults(),
   netMenuDelay: 500,
   tuneinPresetPosition: 1,
   tuneinMenuStyle: "mypresets-alphabetical",
@@ -206,7 +269,9 @@ export type TunerPresetMode = "alphabetical" | "preset-order" | "none";
 export function parseTunerPresetMode(raw: unknown): TunerPresetMode {
   if (raw === true || String(raw ?? "").toLowerCase() === "true" || String(raw ?? "").toLowerCase() === "yes") return "alphabetical";
   if (raw === false || String(raw ?? "").toLowerCase() === "false" || String(raw ?? "").toLowerCase() === "no") return "none";
-  const value = String(raw ?? "").trim().toLowerCase();
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
   if (value === "preset-order" || value === "preset_order" || value === "presetorder") return "preset-order";
   if (value === "none") return "none";
   return "alphabetical";
@@ -219,7 +284,9 @@ export type VolumeDisplay = "absolute" | "relative";
 export type TuneInMenuStyle = "mypresets-alphabetical" | "mypresets-preset-order" | "full";
 
 export function parseTuneInMenuStyle(raw: unknown): TuneInMenuStyle {
-  const value = String(raw ?? "").trim().toLowerCase();
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
   if (value === "full") return "full";
   if (value === "mypresets-preset-order" || value === "mypresets_preset_order" || value === "preset-order") return "mypresets-preset-order";
   return "mypresets-alphabetical";
@@ -232,7 +299,10 @@ export type NetworkNavigationMode = "modern" | "legacy";
 export const NETWORK_NAVIGATION_MODES: readonly NetworkNavigationMode[] = ["modern", "legacy"];
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-export interface AvrConfig {
+// The stored form of the entity options: createTunerPresets may still hold a legacy boolean.
+type StoredEntityOptions = Partial<Omit<EntityOptionValues, "createTunerPresets">> & { createTunerPresets?: TunerPresetMode | boolean };
+
+export interface AvrConfig extends StoredEntityOptions {
   model: string;
   ip: string;
   port: number;
@@ -245,10 +315,8 @@ export interface AvrConfig {
   volumeDisplay?: VolumeDisplay; // absolute = 1-100 style, relative = dB style
   adjustVolumeDispl?: boolean; // true = use 0.5 dB steps (×2 / ÷2), false = direct EISCP value
   entityNameStyle?: EntityNameStyle; // long = include host/ip in visible names, short = omit host/ip
-  createSensors?: boolean; // true = create sensor entities for this AVR
-  createTunerPresets?: TunerPresetMode | boolean; // alphabetical (default), preset-order, or none; booleans are legacy values
-  createRemoteEntity?: boolean; // true = create a remote entity for this AVR
-  createDiracSelectEntity?: boolean; // true (default) = create the Dirac select entity (fixed options)
+  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createBluetoothTxSelectEntity,
+  // createNumberEntities: see ENTITY_OPTIONS
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode
@@ -281,7 +349,7 @@ export interface IntegrationConfig {
 }
 
 // AVR config with all optional fields resolved to defaults. Returned by normalizeAvrConfig.
-export interface NormalizedAvrConfig {
+export interface NormalizedAvrConfig extends EntityOptionValues {
   model: string;
   ip: string;
   port: number;
@@ -294,10 +362,6 @@ export interface NormalizedAvrConfig {
   volumeDisplay: VolumeDisplay;
   adjustVolumeDispl: boolean;
   entityNameStyle: EntityNameStyle;
-  createSensors: boolean;
-  createTunerPresets: TunerPresetMode;
-  createRemoteEntity: boolean;
-  createDiracSelectEntity: boolean;
   netMenuDelay: number;
   tuneinPresetPosition: number;
   tuneinMenuStyle: TuneInMenuStyle;
@@ -308,81 +372,88 @@ export interface NormalizedAvrConfig {
   idInputSources: InputSourceSettings;
 }
 
-// Coerce and apply defaults to a raw AvrConfig. OCP: adding a field only requires touching this function and AvrConfig/NormalizedAvrConfig.
+// ---------------------------------------------------------------------------------------------------------------
+// Per-field parsers: the single definition of how each AVR setting is read from untyped input (config file,
+// backup payload, setup form). They never throw; anything unusable becomes the field's default.
+// Used by normalizeAvrConfig (runtime and config load), validateAvrPayload (configValidation.ts) and ManualConfigParser.
+// ---------------------------------------------------------------------------------------------------------------
+
+// Integer from a number or numeric string. Values that are not a number, or fall outside [min, max], give `fallback`.
+export function parseIntegerSetting(raw: unknown, fallback: number, min = -Infinity, max = Infinity): number {
+  const parsed = typeof raw === "number" ? raw : parseInt(String(raw ?? "").trim(), 10);
+  return Number.isNaN(parsed) || parsed < min || parsed > max ? fallback : parsed;
+}
+
+export function parsePort(raw: unknown): number {
+  return parseIntegerSetting(raw, AVR_DEFAULTS.port, 1, 65535);
+}
+
+export function parseQueueThreshold(raw: unknown): number {
+  return parseIntegerSetting(raw, AVR_DEFAULTS.queueThreshold, 0);
+}
+
+export function parseNetMenuDelay(raw: unknown): number {
+  return parseIntegerSetting(raw, AVR_DEFAULTS.netMenuDelay, 0);
+}
+
+export const TUNEIN_PRESET_POSITION_MIN = 1;
+export const TUNEIN_PRESET_POSITION_MAX = 10;
+
+export function parseTuneInPresetPosition(raw: unknown): number {
+  return parseIntegerSetting(raw, AVR_DEFAULTS.tuneinPresetPosition, TUNEIN_PRESET_POSITION_MIN, TUNEIN_PRESET_POSITION_MAX);
+}
+
+export function parseAlbumArtUrl(raw: unknown): string {
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : AVR_DEFAULTS.albumArtURL;
+}
+
+export function parseVolumeDisplay(raw: unknown): VolumeDisplay {
+  return String(raw ?? AVR_DEFAULTS.volumeDisplay).toLowerCase() === "relative" ? "relative" : "absolute";
+}
+
+export function parseEntityNameStyle(raw: unknown): EntityNameStyle {
+  return String(raw ?? AVR_DEFAULTS.entityNameStyle).toLowerCase() === "short" ? "short" : "long";
+}
+
+// The legacy persisted value "separate" means "network-last".
+export function parseInputSourceLayout(raw: unknown): InputSourceLayout {
+  const value = String(raw ?? AVR_DEFAULTS.inputSourceLayout).toLowerCase();
+  if (value === "network-first") return "network-first";
+  if (value === "network-last" || value === "separate") return "network-last";
+  return "combined";
+}
+
+export function parseNetworkInputMarker(raw: unknown): NetworkInputMarker {
+  return NETWORK_INPUT_MARKERS.includes(raw as NetworkInputMarker) ? (raw as NetworkInputMarker) : AVR_DEFAULTS.networkInputMarker;
+}
+
+export function parseNetworkNavigationMode(raw: unknown): NetworkNavigationMode {
+  return String(raw ?? AVR_DEFAULTS.networkNavigationMode).toLowerCase() === "legacy" ? "legacy" : "modern";
+}
+
+// Coerce and apply defaults to a raw AvrConfig. Adding a field: add its parser above, then add it here and to
+// AvrConfig/NormalizedAvrConfig. applyAvrDefaults and validateAvrPayload (configValidation.ts) build on this function.
 export function normalizeAvrConfig(raw: AvrConfig): NormalizedAvrConfig {
-  const queueThreshold = (() => {
-    const v = raw.queueThreshold ?? AVR_DEFAULTS.queueThreshold;
-    const n = typeof v === "number" ? v : parseInt(String(v), 10);
-    return isNaN(n) || n < 0 ? DEFAULT_QUEUE_THRESHOLD : n;
-  })();
-
-  const albumArtURL = typeof raw.albumArtURL === "string" && raw.albumArtURL.trim() !== "" ? raw.albumArtURL.trim() : AVR_DEFAULTS.albumArtURL;
-
-  const volumeScale = parseVolumeScale(raw.volumeScale);
-
-  const useAvrReportedInputs = parseBoolean(raw.useAvrReportedInputs, AVR_DEFAULTS.useAvrReportedInputs);
-
-  const volumeDisplay: VolumeDisplay = String(raw.volumeDisplay ?? AVR_DEFAULTS.volumeDisplay).toLowerCase() === "relative" ? "relative" : "absolute";
-
-  const adjustVolumeDispl = parseBoolean(raw.adjustVolumeDispl, AVR_DEFAULTS.adjustVolumeDispl);
-
-  const entityNameStyle: EntityNameStyle = String(raw.entityNameStyle ?? AVR_DEFAULTS.entityNameStyle).toLowerCase() === "short" ? "short" : "long";
-
-  const createSensors = parseBoolean(raw.createSensors, AVR_DEFAULTS.createSensors);
-
-  const createTunerPresets = parseTunerPresetMode(raw.createTunerPresets ?? AVR_DEFAULTS.createTunerPresets);
-
-  const createRemoteEntity = parseBoolean(raw.createRemoteEntity, AVR_DEFAULTS.createRemoteEntity);
-
-  const createDiracSelectEntity = parseBoolean(raw.createDiracSelectEntity, AVR_DEFAULTS.createDiracSelectEntity);
-
-  const netMenuDelay = (() => {
-    const v = typeof raw.netMenuDelay === "number" ? raw.netMenuDelay : parseInt(String(raw.netMenuDelay ?? ""), 10);
-    return isNaN(v) || v < 0 ? AVR_DEFAULTS.netMenuDelay : v;
-  })();
-
-  const tuneinPresetPosition = (() => {
-    const v = typeof raw.tuneinPresetPosition === "number" ? raw.tuneinPresetPosition : parseInt(String(raw.tuneinPresetPosition ?? ""), 10);
-    if (isNaN(v) || v < 1 || v > 10) return AVR_DEFAULTS.tuneinPresetPosition;
-    return v;
-  })();
-
-  const tuneinMenuStyle = parseTuneInMenuStyle(raw.tuneinMenuStyle ?? AVR_DEFAULTS.tuneinMenuStyle);
-
-  const rawInputSourceLayout = String(raw.inputSourceLayout ?? "combined").toLowerCase();
-  const inputSourceLayout: InputSourceLayout =
-    rawInputSourceLayout === "network-first" ? "network-first" : rawInputSourceLayout === "network-last" || rawInputSourceLayout === "separate" ? "network-last" : "combined";
-  const networkInputMarker: NetworkInputMarker = NETWORK_INPUT_MARKERS.includes(raw.networkInputMarker as NetworkInputMarker) ? (raw.networkInputMarker as NetworkInputMarker) : "none";
-  const networkNavigationMode: NetworkNavigationMode = String(raw.networkNavigationMode ?? AVR_DEFAULTS.networkNavigationMode).toLowerCase() === "legacy" ? "legacy" : "modern";
-
-  const port = (() => {
-    const p = typeof raw.port === "number" ? raw.port : parseInt(String(raw.port ?? ""), 10);
-    return isNaN(p) || p < 1 || p > 65535 ? AVR_DEFAULTS.port : p;
-  })();
-
   return {
     model: raw.model,
     ip: raw.ip,
-    port,
+    port: parsePort(raw.port),
     zone: raw.zone,
-    queueThreshold,
-    albumArtURL,
-    volumeScale,
+    queueThreshold: parseQueueThreshold(raw.queueThreshold),
+    albumArtURL: parseAlbumArtUrl(raw.albumArtURL),
+    volumeScale: parseVolumeScale(raw.volumeScale),
     volumeScaleDiscovered: Boolean(raw.volumeScaleDiscovered),
-    useAvrReportedInputs,
-    volumeDisplay,
-    adjustVolumeDispl,
-    entityNameStyle,
-    createSensors,
-    createTunerPresets,
-    createRemoteEntity,
-    createDiracSelectEntity,
-    netMenuDelay,
-    tuneinPresetPosition,
-    tuneinMenuStyle,
-    inputSourceLayout,
-    networkInputMarker,
-    networkNavigationMode,
+    useAvrReportedInputs: parseBoolean(raw.useAvrReportedInputs, AVR_DEFAULTS.useAvrReportedInputs),
+    volumeDisplay: parseVolumeDisplay(raw.volumeDisplay),
+    adjustVolumeDispl: parseBoolean(raw.adjustVolumeDispl, AVR_DEFAULTS.adjustVolumeDispl),
+    entityNameStyle: parseEntityNameStyle(raw.entityNameStyle),
+    ...parseEntityOptions(raw),
+    netMenuDelay: parseNetMenuDelay(raw.netMenuDelay),
+    tuneinPresetPosition: parseTuneInPresetPosition(raw.tuneinPresetPosition),
+    tuneinMenuStyle: parseTuneInMenuStyle(raw.tuneinMenuStyle ?? AVR_DEFAULTS.tuneinMenuStyle),
+    inputSourceLayout: parseInputSourceLayout(raw.inputSourceLayout),
+    networkInputMarker: parseNetworkInputMarker(raw.networkInputMarker),
+    networkNavigationMode: parseNetworkNavigationMode(raw.networkNavigationMode),
     listeningModes:
       raw.listeningModes && typeof raw.listeningModes === "object" && !Array.isArray(raw.listeningModes) ? { ...(raw.listeningModes as Record<string, { name: string; setting: string }>) } : {},
     idInputSources: normalizeInputSourceSettings(raw.idInputSources)

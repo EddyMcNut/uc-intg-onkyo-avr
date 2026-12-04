@@ -1,16 +1,15 @@
 import { eiscpCommands } from "./eiscp-commands.js";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { diracResponseToCommandValue } from "./diracSelect.js";
-import { NO_TITLE } from "./constants.js";
 import { detectServiceFromText, detectServiceFromAsciiPrefix, getCanonicalServiceName } from "./serviceDetector.js";
-import { parseAvrInfo, setAvrInfo, listDabPresets, listFmPresets, PRESET_BAND_EMPTY } from "./avrInfoStore.js";
-import { findAvrInputName } from "./inputSourceStore.js";
-import { physicalAvrIdFromEntityId } from "./configManager.js";
-import log, { getLogLevel } from "./loggers.js";
-import type { DeezerBrowseState } from "./deezerBrowserStore.js";
-import type { MusicServerBrowseState } from "./musicServerBrowserStore.js";
-import type { TidalBrowseState } from "./tidalBrowserStore.js";
-import type { TuneInMenuBrowseState } from "./tuneInMenuStore.js";
+import { hasServiceCapability, toServiceId } from "./networkServices.js";
+import { parseAvrInfo } from "./avrInfoStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
+import { browseServiceOfNetCode } from "./browseServiceContract.js";
+import { physicalAvrIdFromEntityId } from "./configConstants.js";
+import log, { isDebugEnabled } from "./loggers.js";
+import type { ListHeader, ParserEffects } from "./parserEffects.js";
+import { BLUETOOTH_TX_COMMAND, parseBluetoothTxReport } from "./bluetoothTransmitter.js";
 
 const COMMANDS = eiscpCommands.commands;
 const VALUE_MAPPINGS = eiscpMappings.value_mappings;
@@ -25,22 +24,9 @@ export interface AvrStateReader {
   getSource(entityId: string): string;
   getAudioFormat?(entityId: string): string;
   getSubSource(entityId: string): string;
-}
-
-export interface DeezerStoreApi {
-  getBrowseState(entityId: string): DeezerBrowseState | null;
-}
-
-export interface TidalStoreApi {
-  getBrowseState(entityId: string): TidalBrowseState | null;
-}
-
-export interface MusicServerStoreApi {
-  getBrowseState(entityId: string): MusicServerBrowseState | null;
-}
-
-export interface TuneInMenuStoreApi {
-  getBrowseState(entityId: string): TuneInMenuBrowseState | null;
+  // True while a service was selected ahead of the AVR (sub-source set optimistically) and the AVR has not confirmed
+  // it with its service list header yet; that first header must still run the service entry (e.g. TuneIn preload).
+  isServiceEntryPending?(entityId: string, serviceId: string): boolean;
 }
 
 export interface Metadata {
@@ -58,18 +44,24 @@ export interface CommandResult {
 type CommandHandler = (value: string, command: string, result: CommandResult) => CommandResult;
 
 // Parses raw ISCP command strings into structured CommandResult objects; owns current metadata state.
+// NLT service id of the NET top list (the list of network services), see the NLT/NMS service icons.
+const NET_TOP_SERVICE_ICON = "F3";
+
 export class IscpCommandParser {
   private currentMetadata: Metadata = {};
+  // The last NRI document dumped to the debug log. The parser belongs to one AVR connection, and the AVR repeats the
+  // same document on every reply, so it is dumped again only when it changed.
+  private lastDumpedNri: string | undefined;
   private readonly commandHandlers: Record<string, CommandHandler>;
 
-  // getEntityId: returns UC entity ID for a zone (called at parse time). stateReader/tidalStore: injected for testability.
+  // getEntityId: returns the UC entity id for a zone (called at parse time). stateReader: read-only zone state, used to
+  // suppress repeated events. effects: applies the state updates that follow from a message (see parserEffects.ts);
+  // the parser itself does not write to any store.
   constructor(
     private readonly getEntityId: (zone: string) => string,
     private readonly stateReader: AvrStateReader,
-    private readonly deezerStore: DeezerStoreApi,
-    private readonly tidalStore: TidalStoreApi,
-    private readonly tuneInMenuStore: TuneInMenuStoreApi,
-    private readonly musicServerStore: MusicServerStoreApi
+    private readonly effects: ParserEffects,
+    private readonly avrContexts: AvrContextRegistry
   ) {
     this.commandHandlers = {
       NTM: (value, _cmd, result) => this.handleNTM(value, result),
@@ -85,6 +77,8 @@ export class IscpCommandParser {
       TFR: (value, _cmd, result) => this.handleToneFront(value, result),
       CTL: (value, _cmd, result) => this.handleCenterLevel(value, result),
       SWL: (value, _cmd, result) => this.handleSubwooferLevel(value, result),
+      // The setup command sBT(C): handlers are looked up by the upper-cased command.
+      SBT: (value, _cmd, result) => this.handleBluetoothTx(value, result),
       NLT: (value, _cmd, result) => this.handleNLT(value, result),
       NLS: (value, _cmd, result) => this.handleNLS(value, result),
       NRI: (value, _cmd, result) => this.handleNRI(value, result),
@@ -157,7 +151,7 @@ export class IscpCommandParser {
     result.command = cmdObj.name;
     const valuesObj = cmdObj.values;
 
-    const avrInputName = lookupCommand === "SLI" ? findAvrInputName(physicalAvrIdFromEntityId(this.getEntityId(result.zone)) ?? "", lookupValue) : undefined;
+    const avrInputName = lookupCommand === "SLI" ? this.avrContexts.get(physicalAvrIdFromEntityId(this.getEntityId(result.zone)) ?? "").inputs.findName(lookupValue) : undefined;
 
     if (avrInputName) {
       // An input the AVR reported itself: use the name the AVR shows for it, so the integration
@@ -323,7 +317,7 @@ export class IscpCommandParser {
         let val = match[2].trim();
         if (type === "NAT") {
           // Override artist with service name for configured streaming services
-          if (NO_TITLE.map((s) => s.toLowerCase()).includes(currentSubSource)) {
+          if (hasServiceCapability(currentSubSource, "noTitle")) {
             // Find matching service name (e.g., "Spotify" for "spotify")
             const serviceName = getCanonicalServiceName(currentSubSource);
             this.currentMetadata.title = serviceName || val;
@@ -339,7 +333,7 @@ export class IscpCommandParser {
     if (!foundMatch) {
       if (command === "NAT") {
         // Override artist with service name for configured streaming services
-        if (NO_TITLE.map((s) => s.toLowerCase()).includes(currentSubSource)) {
+        if (hasServiceCapability(currentSubSource, "noTitle")) {
           // Find matching service name (e.g., "Spotify" for "spotify")
           const serviceName = getCanonicalServiceName(currentSubSource);
           this.currentMetadata.title = serviceName || originalValue;
@@ -400,6 +394,12 @@ export class IscpCommandParser {
     //   iiii = total item count (4 hex chars)                  — chars 8-11
     const entityId = this.getEntityId(result.zone);
 
+    const context = this.avrContexts.forEntity(entityId);
+    if (context && /^[0-9A-Fa-f]{2}[0-9]/.test(value)) {
+      context.netScreen = value[2] === "2" ? "playback" : "list";
+      context.netHeaderCount += 1;
+    }
+
     if (value.length >= 12) {
       const cursorHex = value.substring(4, 8);
       const countHex = value.substring(8, 12);
@@ -408,50 +408,19 @@ export class IscpCommandParser {
         const cursorOffset = parseInt(cursorHex, 16);
         const totalCount = parseInt(countHex, 16);
         const layerNumber = /^[0-9A-Fa-f]{2}$/.test(layerHex) ? parseInt(layerHex, 16) : 0;
-        if (this.stateReader.getSubSource(entityId) === "deezer") {
-          const deezerState = this.deezerStore.getBrowseState(entityId);
-          if (deezerState) {
-            if (!deezerState.harvestMode) deezerState.nlsCursorOffset = cursorOffset;
-            deezerState.totalListItemCount = totalCount;
-            // Once a track is selected, NLT describes the playback context,
-            // not the XML browse list. Keep the browse layer for subsequent
-            // selections from the still-visible frozen list.
-            if (layerNumber > 0 && !deezerState.browseListFrozen) deezerState.nlsLayerNumber = layerNumber;
-          }
-        }
-
-        if (this.stateReader.getSubSource(entityId) === "tidal") {
-          const tidalState = this.tidalStore.getBrowseState(entityId);
-          if (tidalState) {
-            // Don't overwrite the cursor during harvest — the loop manages it locally.
-            if (!tidalState.harvestMode) tidalState.nlsCursorOffset = cursorOffset;
-            tidalState.totalListItemCount = totalCount;
-            if (layerNumber > 0 && !tidalState.browseListFrozen) tidalState.nlsLayerNumber = layerNumber;
-          }
-        }
-
-        if (this.stateReader.getSubSource(entityId) === "tunein") {
-          const tuneInMenuState = this.tuneInMenuStore.getBrowseState(entityId);
-          if (tuneInMenuState) {
-            if (!tuneInMenuState.harvestMode) tuneInMenuState.nlsCursorOffset = cursorOffset;
-            tuneInMenuState.totalListItemCount = totalCount;
-            if (layerNumber > 0) tuneInMenuState.nlsLayerNumber = layerNumber;
-          }
-        }
-
-        if (this.stateReader.getSubSource(entityId) === "music-server") {
-          const musicServerState = this.musicServerStore.getBrowseState(entityId);
-          if (musicServerState) {
-            if (!musicServerState.harvestMode) musicServerState.nlsCursorOffset = cursorOffset;
-            musicServerState.totalListItemCount = totalCount;
-            if (layerNumber > 0 && !musicServerState.browseListFrozen) musicServerState.nlsLayerNumber = layerNumber;
-          }
+        // The NET top list (service F3, the services themselves) is no list of the current service. Selecting a
+        // service often shows it for a moment first (NSV000: "NET", 12 items, then Music Server's own list, 1
+        // item); taken as the service's list, the browse answer could be built with its count (14 for 3 items).
+        if (value.slice(0, 2).toUpperCase() !== NET_TOP_SERVICE_ICON) {
+          this.effects.applyListHeader(entityId, this.stateReader.getSubSource(entityId), { cursorOffset, totalCount, layerNumber });
         }
       }
     }
 
-    // The hex payload is followed by ASCII/UTF-8 title text. The text may be uppercase (e.g. "TIDAL"), so detect the first non-hex character instead of relying on title casing.
-    const asciiStart = value.search(/[^0-9A-Fa-f]/);
+    // The title follows the 22-character hex header (TX-RZ50: every NLT observed). Searching for the first non-hex
+    // character instead cut titles that start with A–F ("Deezer" → "zer", "Europe" → "urope", "By Location" →
+    // "y Location"); that search stays only as the fallback for a shorter header.
+    const asciiStart = /^[0-9A-Fa-f]{22}/.test(value) ? 22 : value.search(/[^0-9A-Fa-f]/);
     if (asciiStart === -1) {
       return result;
     }
@@ -464,40 +433,40 @@ export class IscpCommandParser {
       return result;
     }
 
+    // The list's place in its service's menu, for the title-path media ids: layer 01 is the service's root list.
+    const pathService = browseServiceOfNetCode(value.substring(0, 2));
+    if (context && pathService && value[2] !== "2" && /^[0-9A-Fa-f]{2}$/.test(value.substring(12, 14))) {
+      context.netPaths.onListHeader(pathService, parseInt(value.substring(12, 14), 16), text);
+    }
+
     const currentSource = this.stateReader.getSource(entityId);
 
     // Check if the title contains a known network service name
     const detectedService = detectServiceFromText(text);
     if (detectedService) {
-      // NLT can arrive before avrState has committed the canonical sub-source
-      // (the capture shows the service title and list metadata in that order).
-      // Preserve the list total/layer immediately so XML-only browsers do not
-      // fall back to requesting a single root item.
+      // The service title can arrive before avrState has committed the sub-source; pass its list header on now.
       if (value.length >= 14 && /^[0-9A-Fa-f]{4}$/.test(value.substring(4, 8)) && /^[0-9A-Fa-f]{4}$/.test(value.substring(8, 12))) {
-        const cursorOffset = parseInt(value.substring(4, 8), 16);
-        const totalCount = parseInt(value.substring(8, 12), 16);
-        const layerNumber = /^[0-9A-Fa-f]{2}$/.test(value.substring(12, 14)) ? parseInt(value.substring(12, 14), 16) : 0;
-        const updateBrowseState = (state: { totalListItemCount: number; nlsCursorOffset: number; nlsLayerNumber: number; browseListFrozen?: boolean } | null): void => {
-          if (!state) return;
-          if (!state.browseListFrozen) state.nlsCursorOffset = cursorOffset;
-          state.totalListItemCount = totalCount;
-          if (layerNumber > 0 && !state.browseListFrozen) state.nlsLayerNumber = layerNumber;
+        const header: ListHeader = {
+          cursorOffset: parseInt(value.substring(4, 8), 16),
+          totalCount: parseInt(value.substring(8, 12), 16),
+          layerNumber: /^[0-9A-Fa-f]{2}$/.test(value.substring(12, 14)) ? parseInt(value.substring(12, 14), 16) : 0
         };
-        if (detectedService === "tidal") updateBrowseState(this.tidalStore.getBrowseState(entityId));
-        else if (detectedService === "deezer") updateBrowseState(this.deezerStore.getBrowseState(entityId));
-        else if (detectedService === "music-server") updateBrowseState(this.musicServerStore.getBrowseState(entityId));
+        this.effects.applyServiceEntryListHeader(entityId, detectedService, header);
       }
       const currentSubSource = this.stateReader.getSubSource(entityId);
-      if (currentSubSource !== detectedService) {
+      if (currentSubSource !== detectedService || this.stateReader.isServiceEntryPending?.(entityId, detectedService)) {
         result.command = "NLT";
         result.argument = getCanonicalServiceName(detectedService) || detectedService;
         return result;
       }
     }
 
-    if (currentSource === "net" && text.toLowerCase() === "my presets") {
+    // TuneIn (service 0E): every list title is the presets store's context, so it captures stations only while the
+    // AVR shows My Presets. Only "My Presets" was passed on, so after My Presets the context stayed "my presets" and
+    // full-menu lists (continents, countries, stations) were taken in as presets.
+    if (currentSource === "net" && (text.toLowerCase() === "my presets" || value.startsWith("0E"))) {
       result.command = "NLT_CONTEXT";
-      result.argument = "My Presets";
+      result.argument = text.toLowerCase() === "my presets" ? "My Presets" : text;
       return result;
     }
 
@@ -532,35 +501,21 @@ export class IscpCommandParser {
       return result;
     }
 
-    // Dump the full payload only at debug ("Debug (all)") level. Formatting the 9 KB document is
-    // not free, and the reply repeats forever, so it is kept out of the normal debug stream where
-    // it would drown out everything else. Newlines go in at element boundaries only, and are
-    // collapsed again inside empty elements, so the dump stays valid XML. The AVR terminates the
-    // frame with SUB (0x1A), which is not XML and is stripped.
-    if (getLogLevel() === "debug") {
+    // Dump the full payload only at debug ("Debug (all)") level, and only when it differs from the last dump: formatting
+    // and logging the 9 KB document is not free, and the AVR repeats it on every reply. Newlines go in at element
+    // boundaries only, and are collapsed again inside empty elements, so the dump stays valid XML. The AVR terminates
+    // the frame with SUB (0x1A), which is not XML and is stripped.
+    if (isDebugEnabled()) {
       const dumpable = xml.replace(/\x1a+$/, "");
-      log.debug("%s [%s] Complete NRI payload (%d chars):\n%s", logSource, entityId, dumpable.length, dumpable.replace(/></g, ">\n<").replace(/>\n<\//g, "></"));
+      if (dumpable === this.lastDumpedNri) {
+        log.debug("%s [%s] NRI payload unchanged (%d chars), not dumped again", logSource, entityId, dumpable.length);
+      } else {
+        this.lastDumpedNri = dumpable;
+        log.debug("%s [%s] Complete NRI payload (%d chars):\n%s", logSource, entityId, dumpable.length, dumpable.replace(/></g, ">\n<").replace(/>\n<\//g, "></"));
+      }
     }
 
-    setAvrInfo(entityId, info);
-    const dabPresets = listDabPresets(entityId);
-    const fmPresets = listFmPresets(entityId);
-    const emptyPresets = info.presets.filter((preset) => preset.band === PRESET_BAND_EMPTY);
-    log.debug("%s [%s] Collected AVR info: %d DAB preset(s), %d FM preset(s) of %d slot(s)", logSource, entityId, dabPresets.length, fmPresets.length, info.presetCount);
-    if (dabPresets.length > 0) {
-      log.debug("%s [%s] DAB presets (band=2, no frequency):\n%s", logSource, entityId, dabPresets.map((preset) => `  slot ${String(preset.slot).padStart(2, " ")}: ${preset.name}`).join("\n"));
-    }
-    if (fmPresets.length > 0) {
-      log.debug(
-        "%s [%s] FM presets (band=1, carries a frequency):\n%s",
-        logSource,
-        entityId,
-        fmPresets.map((preset) => `  slot ${String(preset.slot).padStart(2, " ")}: ${preset.name} @ ${preset.freq} MHz`).join("\n")
-      );
-    }
-    if (emptyPresets.length > 0) {
-      log.debug("%s [%s] Empty slots (band=0): %d (slots %s)", logSource, entityId, emptyPresets.length, emptyPresets.map((preset) => preset.slot).join(", "));
-    }
+    this.effects.storeAvrInfo(entityId, info);
 
     // Use the command name, not the raw NRI opcode, so the command receiver can dispatch it.
     result.command = "avr-info";
@@ -620,7 +575,7 @@ export class IscpCommandParser {
         if (detectedService) {
           // Known service detected - only emit if different from current subSource
           const currentSubSource = this.stateReader.getSubSource(entityId);
-          if (currentSubSource !== detectedService.toLowerCase()) {
+          if (currentSubSource !== toServiceId(detectedService)) {
             result.command = "FLD";
             result.argument = detectedService;
             return result;
@@ -691,6 +646,14 @@ export class IscpCommandParser {
     }
     result.command = "tone-front";
     result.argument = { bass: String(bass), treble: String(treble) };
+    return result;
+  }
+
+  // The Bluetooth settings answer ("CBR001DC000AR000BT001…"): only the transmitter (BT field) is used.
+  private handleBluetoothTx(value: string, result: CommandResult): CommandResult {
+    const setting = parseBluetoothTxReport(value);
+    result.command = setting ? BLUETOOTH_TX_COMMAND : "undefined";
+    if (setting) result.argument = setting;
     return result;
   }
 

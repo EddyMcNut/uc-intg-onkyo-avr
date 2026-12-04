@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 
 describe("normalizeAvrConfig (used by createAvrSpecificConfig)", () => {
   it("normalizes avr config with all fields", async () => {
-    const mod = await import("../src/configManager.js");
+    const mod = await import("../src/configConstants.js");
     const { normalizeAvrConfig } = mod as any;
 
     const result = normalizeAvrConfig({ model: "TX-RZ50", ip: "1.2.3.4", zone: "main", volumeScale: 80, albumArtURL: "albumart.jpg" });
@@ -15,7 +15,7 @@ describe("normalizeAvrConfig (used by createAvrSpecificConfig)", () => {
   });
 
   it("uses defaults for missing optional fields", async () => {
-    const mod = await import("../src/configManager.js");
+    const mod = await import("../src/configConstants.js");
     const { normalizeAvrConfig } = mod as any;
 
     const result = normalizeAvrConfig({ model: "TX-RZ50", ip: "1.2.3.4" });

@@ -1,3 +1,4 @@
+import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { EiscpDriver } from "./eiscp.js";
 import { ICommandReceiver, AvrStateApi } from "./types.js";
@@ -10,10 +11,6 @@ import {
   isDeezerMainMenuRequest,
   isMusicServerMainMenuRequest,
   isTuneInMenuRootRequest,
-  resolveDeezerMenuOption,
-  resolveMusicServerMenuOption,
-  resolveTidalMenuOption,
-  resolveTuneInMenuOption,
   resolveTuneInPreset,
   TIDAL_BACK_ID,
   TIDAL_ROOT_TYPE,
@@ -22,12 +19,12 @@ import {
   TUNEIN_MENU_BACK_ID,
   TUNEIN_MENU_ROOT_TYPE
 } from "./mediaBrowser.js";
-import { consumeTidalListModeActive, consumeTraceNextTidalSelectionAfterMainMenu, getTidalBrowseState, listTidalMenuOptions } from "./tidalBrowserStore.js";
-import { consumeDeezerListModeActive, consumeTraceNextDeezerSelectionAfterMainMenu, getDeezerBrowseState, listDeezerMenuOptions } from "./deezerBrowserStore.js";
-import { consumeMusicServerListModeActive, consumeTraceNextMusicServerSelectionAfterMainMenu, getMusicServerBrowseState, listMusicServerMenuOptions } from "./musicServerBrowserStore.js";
+import { getMenuBrowseService, xmlBrowseSelectCommand } from "./menuBrowseServices.js";
+import { findBySegment } from "./titlePathIds.js";
 import { consumeTuneInListModeActive, getTuneInMenuBrowseState, resetTuneInMenuBrowseState, setTuneInMenuBrowseFrozen, setTuneInMenuNowPlayingStation } from "./tuneInMenuStore.js";
-import { getTuneInBrowseState, getTuneInPreset, listTuneInPresets, setTuneInBrowseFrozen } from "./tuneInBrowserStore.js";
-import { AVR_DEFAULTS, ConfigManager, DEFAULT_QUEUE_THRESHOLD, buildEntityId } from "./configManager.js";
+import type { TuneInPresetStore } from "./tuneInBrowserStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
+import { AVR_DEFAULTS, DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import {
   DEEZER_SERVICE_ID,
   getBrowseServiceSelectSourceCommand,
@@ -40,43 +37,10 @@ import {
 import type { NetworkNavigationMode } from "./configConstants.js";
 
 const logSource = "playMediaCommandHandler:";
-
-// The AVR's XML music-server browser uses NLAI to select an item.  The
-// older NLSI command selects an item in the ten-line display list and is not
-// equivalent: it can appear to work for the first page, but does not follow
-// the object/layer selected by the NLA/NLAL browser.  NLAI uses a zero-based
-// item index, while our media IDs and store use one-based menu indices.
-function musicServerSelectCommand(menuIndex: number, layerNumber: number | undefined): string {
-  const layer = Math.max(1, layerNumber ?? 1)
-    .toString(16)
-    .padStart(2, "0")
-    .toUpperCase();
-  const index = Math.max(0, menuIndex - 1)
-    .toString(16)
-    .padStart(4, "0")
-    .toUpperCase();
-  return `NLAI${layer}${index}----`;
-}
-
-function xmlBrowseSelectCommand(menuIndex: number, layerNumber: number | undefined): string {
-  const layer = Math.max(1, layerNumber ?? 1)
-    .toString(16)
-    .padStart(2, "0")
-    .toUpperCase();
-  const index = Math.max(0, menuIndex - 1)
-    .toString(16)
-    .padStart(4, "0")
-    .toUpperCase();
-  return `NLAI${layer}${index}----`;
-}
+// Modern (XML/NSV) navigation: opens TuneIn directly. The menu-browse services have theirs in menuBrowseServices.ts.
+const TUNEIN_MODERN_SELECT_SOURCE_COMMAND = "NSV0E0";
 
 type ZonePrefixFn = (cmd: string) => string;
-
-function getTuneInPresetPosition(entityId: string): number {
-  const cfg = ConfigManager.get();
-  const avr = cfg?.avrs?.find((candidate) => buildEntityId(candidate.model, candidate.ip, candidate.zone) === entityId);
-  return avr?.tuneinPresetPosition ?? AVR_DEFAULTS.tuneinPresetPosition;
-}
 
 export type PlayMediaCommandContext = {
   entityId: string;
@@ -84,6 +48,10 @@ export type PlayMediaCommandContext = {
   mediaType?: string;
   netMenuDelay?: number;
   networkNavigationMode?: NetworkNavigationMode;
+  tuneinPresetPosition?: number;
+  // With a Back id: only return from the playback screen to the list played from (the browser reopened after
+  // playback shows that list), not a Back from the list the browser shows.
+  returnToList?: boolean;
   setZonePrefix: ZonePrefixFn;
 };
 
@@ -128,8 +96,42 @@ export class PlayMediaCommandHandler {
   constructor(
     private readonly eiscp: EiscpDriver,
     private readonly avrStateApi: AvrStateApi,
-    private readonly commandReceiver: ICommandReceiver | undefined
+    private readonly commandReceiver: ICommandReceiver | undefined,
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly mediaServices: MediaBrowserServices
   ) {}
+
+  private tuneInPresetsOf(entityId: string): TuneInPresetStore | undefined {
+    return this.avrContexts.forEntity(entityId)?.tuneInPresets;
+  }
+
+  // On the playback screen a select does nothing and the AVR's Back only returns to the list played from (TX-RZ50:
+  // every time observed; the list shows ~145 ms later). So first go back to that list, which is the one the browser
+  // still shows; otherwise the user's first Back seemed lost. NTCLIST is not used: on a list it switches to the
+  // playback screen, so a select sent after it selected nothing and the browser showed an empty list.
+  // Returns true when it sent NTCRETURN.
+  private async leavePlaybackScreen(entityId: string, timeoutMs: number): Promise<boolean> {
+    const context = this.avrContexts.forEntity(entityId);
+    if (context?.netScreen !== "playback") return false;
+    log.info("%s [%s] AVR shows the playback screen: NTCRETURN to the list first", logSource, entityId);
+    await this.eiscp.raw("NTCRETURN");
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (context.netScreen === "playback" && Date.now() < deadline) await delay(20);
+    return true;
+  }
+
+  // Back from the list played from. The browse state was reset before the Back, so the list in between (the one the
+  // first NTCRETURN returned to) filled it; wait for the next list's NLT, or the harvest asks the AVR for the list in
+  // between (NLAL for layer 05 while the AVR is already on layer 04: an error reply, and the browser shows an empty
+  // list).
+  private async backFromListPlayedFrom(entityId: string, timeoutMs: number): Promise<void> {
+    const context = this.avrContexts.forEntity(entityId);
+    const headersBefore = context?.netHeaderCount ?? 0;
+    await this.eiscp.raw("NTCRETURN");
+    if (!context) return;
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (context.netHeaderCount === headersBefore && Date.now() < deadline) await delay(20);
+  }
 
   private async selectBrowseService(
     entityId: string,
@@ -148,27 +150,15 @@ export class PlayMediaCommandHandler {
     // Do not wait for the AVR's asynchronous NLT notification before routing
     // browse requests. A remote may ask for the root immediately after NSV;
     // keep that request from being handled by the previous service.
-    const pendingSubSource =
-      serviceId === TUNEIN_SERVICE_ID
-        ? "tunein"
-        : serviceId === MUSIC_SERVER_SERVICE_ID
-          ? "music-server"
-          : serviceId === TIDAL_SERVICE_ID
-            ? "tidal"
-            : serviceId === DEEZER_SERVICE_ID
-              ? "deezer"
-              : undefined;
-    if (pendingSubSource) this.avrStateApi.setSubSource(entityId, pendingSubSource);
+    // The browse service ids are also the sub-source ids.
+    this.avrStateApi.setSubSource(entityId, serviceId);
 
     const modern = (this.eiscp.eiscpConfig?.networkNavigationMode ?? "modern") !== "legacy";
+    const menuService = getMenuBrowseService(serviceId);
     if (modern && serviceId === TUNEIN_SERVICE_ID) {
-      await this.eiscp.raw("NSV0E0");
-    } else if (modern && serviceId === MUSIC_SERVER_SERVICE_ID) {
-      await this.eiscp.raw("NSV000");
-    } else if (modern && serviceId === TIDAL_SERVICE_ID) {
-      await this.eiscp.raw("NSV1B0");
-    } else if (modern && serviceId === DEEZER_SERVICE_ID) {
-      await this.eiscp.raw("NSV120");
+      await this.eiscp.raw(TUNEIN_MODERN_SELECT_SOURCE_COMMAND);
+    } else if (modern && menuService) {
+      await this.eiscp.raw(menuService.modernSelectSourceCommand);
     } else {
       await this.eiscp.command(setZonePrefix(getBrowseServiceSelectSourceCommand(serviceId)));
     }
@@ -183,14 +173,14 @@ export class PlayMediaCommandHandler {
     const modern = context.networkNavigationMode !== "legacy";
 
     const preset = resolveTuneInPreset(mediaId, mediaType);
-    const tuneInMenuOption = resolveTuneInMenuOption(entityId, mediaId, mediaType);
+    const tuneInMenuOption = this.mediaServices.resolveTuneInMenuOption(entityId, mediaId, mediaType);
     const tuneInRootRequest = isTuneInMenuRootRequest(mediaId, mediaType);
     const tidalMainMenu = isTidalMainMenuRequest(mediaId, mediaType);
     const deezerMainMenu = isDeezerMainMenuRequest(mediaId, mediaType);
     const musicServerMainMenu = isMusicServerMainMenuRequest(mediaId, mediaType);
-    const tidalOption = resolveTidalMenuOption(mediaId, mediaType);
-    const deezerOption = resolveDeezerMenuOption(mediaId, mediaType);
-    const musicServerOption = resolveMusicServerMenuOption(mediaId, mediaType);
+    const tidalOption = this.mediaServices.resolveTidalMenuOption(entityId, mediaId, mediaType);
+    const deezerOption = this.mediaServices.resolveDeezerMenuOption(entityId, mediaId, mediaType);
+    const musicServerOption = this.mediaServices.resolveMusicServerMenuOption(entityId, mediaId, mediaType);
     const tuneInBackRequest = isBackRequest(mediaId, mediaType, TUNEIN_MENU_BACK_ID, TUNEIN_MENU_ROOT_TYPE);
     const tidalBackRequest = isBackRequest(mediaId, mediaType, TIDAL_BACK_ID, TIDAL_ROOT_TYPE);
     const deezerBackRequest = isBackRequest(mediaId, mediaType, DEEZER_BACK_ID, DEEZER_ROOT_TYPE);
@@ -217,16 +207,22 @@ export class PlayMediaCommandHandler {
     }
 
     if (tuneInBackRequest || tidalBackRequest || deezerBackRequest || musicServerBackRequest) {
-      await this.eiscp.raw("NTCRETURN");
+      if (context.returnToList) {
+        // One NTCRETURN: the browser reopened after playback shows the list played from, so a second one (as for the
+        // user's Back) would go one level too far, and the user's next Back one more.
+        await this.eiscp.raw("NTCRETURN");
+        return uc.StatusCodes.Ok;
+      }
+      // The browser shows the list played from; on the playback screen the first Back would only return to it.
+      if (await this.leavePlaybackScreen(entityId, netMenuDelay * 4)) await this.backFromListPlayedFrom(entityId, netMenuDelay * 4);
+      else await this.eiscp.raw("NTCRETURN");
       return uc.StatusCodes.Ok;
     }
 
     if (preset) {
       const configuredMode = this.eiscp.eiscpConfig?.networkNavigationMode ?? "modern";
-      const cachedPreset = getTuneInPreset(entityId, preset.presetIndex);
-      const presetMap = listTuneInPresets(entityId, "preset-order")
-        .map((item) => `${item.presetIndex}='${item.title}'`)
-        .join(", ");
+      const cachedPreset = this.tuneInPresetsOf(entityId)?.get(preset.presetIndex);
+      const presetMap = (this.tuneInPresetsOf(entityId)?.list("preset-order") ?? []).map((item) => `${item.presetIndex}='${item.title}'`).join(", ");
       log.debug(
         "%s [%s] TuneIn preset selection: mode=%s requested=%s index=%d station='%s' rawLabel='%s' presetMap=[%s]",
         logSource,
@@ -238,7 +234,7 @@ export class PlayMediaCommandHandler {
         cachedPreset?.rawLabel ?? "unknown",
         presetMap
       );
-      if (!modern) setTuneInBrowseFrozen(entityId, true);
+      if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(true);
       const wasPreloading = this.commandReceiver?.abortTuneInPreload?.(entityId) ?? false;
       // Only force select if preload was interrupted; wasPreloading || undefined ensures false becomes undefined
       // so default logic (based on current state) applies when preload was not running
@@ -257,7 +253,7 @@ export class PlayMediaCommandHandler {
         await delay(netMenuDelay);
         // NTCTOP reports the NET list. Wait for fresh TuneIn metadata after
         // SELECT instead of harvesting with that intermediate count/layer.
-        resetTuneInMenuBrowseState(entityId);
+        resetTuneInMenuBrowseState(entityId, this.avrContexts);
         await this.eiscp.raw("NTCSELECT");
       }
       return uc.StatusCodes.Ok;
@@ -267,40 +263,34 @@ export class PlayMediaCommandHandler {
       await this.selectBrowseService(entityId, TUNEIN_SERVICE_ID, setZonePrefix, netMenuDelay, { delayAfterSelect: true });
 
       if (!tuneInMenuOption.isBrowsable) {
-        if (!modern) setTuneInBrowseFrozen(entityId, true);
-        setTuneInMenuBrowseFrozen(entityId, true);
-        setTuneInMenuNowPlayingStation(entityId, tuneInMenuOption.title);
-        const alreadyInListMode = consumeTuneInListModeActive(entityId);
-        if (!alreadyInListMode) {
-          const playbackStatus = this.avrStateApi.getPlaybackStatus(entityId);
-          if (playbackStatus === "playing" || playbackStatus === "paused" || playbackStatus === "ff" || playbackStatus === "fr") {
-            await this.eiscp.command(setZonePrefix("network-usb list"));
-            await delay(netMenuDelay);
-          }
-        }
+        if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(true);
+        setTuneInMenuBrowseFrozen(entityId, true, this.avrContexts);
+        setTuneInMenuNowPlayingStation(entityId, tuneInMenuOption.title, this.avrContexts);
+        consumeTuneInListModeActive(entityId, this.avrContexts);
       } else {
-        if (!modern) setTuneInBrowseFrozen(entityId, false);
+        if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(false);
         if (!modern) {
           // Resolve the selected row before clearing the old list: arbitrary
           // folders such as country names cannot be classified by name alone.
-          resetTuneInMenuBrowseState(entityId);
-          const state = getTuneInMenuBrowseState(entityId);
+          resetTuneInMenuBrowseState(entityId, this.avrContexts);
+          const state = getTuneInMenuBrowseState(entityId, this.avrContexts);
           if (state) state.showMainMenuShortcut = true;
         }
-        setTuneInMenuBrowseFrozen(entityId, false);
+        setTuneInMenuBrowseFrozen(entityId, false, this.avrContexts);
       }
 
+      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
       if (!modern) {
         log.info("%s [%s] legacy TuneIn selection '%s': NLSI%s", logSource, entityId, tuneInMenuOption.title, String(tuneInMenuOption.menuIndex).padStart(5, "0"));
         await this.eiscp.raw(`NLSI${String(tuneInMenuOption.menuIndex).padStart(5, "0")}`);
       } else if (tuneInMenuOption.title.trim().toLowerCase() === "my presets") {
-        await this.eiscp.raw(`NLSI${String(getTuneInPresetPosition(entityId)).padStart(5, "0")}`);
-      } else if (getTuneInBrowseState(entityId)?.contextTitle === "my presets") {
+        await this.eiscp.raw(`NLSI${String(context.tuneinPresetPosition ?? AVR_DEFAULTS.tuneinPresetPosition).padStart(5, "0")}`);
+      } else if (this.tuneInPresetsOf(entityId)?.state().contextTitle === "my presets") {
         // TuneIn's My Presets NLSI positions are one-based, even though the
         // XML browser's NLAI item indexes are zero-based.
         await this.eiscp.raw(`NLSI${String(Math.max(1, tuneInMenuOption.menuIndex)).padStart(5, "0")}`);
       } else {
-        const tuneInState = getTuneInMenuBrowseState(entityId);
+        const tuneInState = getTuneInMenuBrowseState(entityId, this.avrContexts);
         await this.eiscp.raw(xmlBrowseSelectCommand(tuneInMenuOption.menuIndex, tuneInState?.nlsLayerNumber));
       }
       return uc.StatusCodes.Ok;
@@ -323,20 +313,18 @@ export class PlayMediaCommandHandler {
 
     const activeServiceId = tidalOption ? TIDAL_SERVICE_ID : deezerOption ? DEEZER_SERVICE_ID : musicServerOption ? MUSIC_SERVER_SERVICE_ID : undefined;
     const activeOption = tidalOption ?? deezerOption ?? musicServerOption;
-    const activeLabel = activeServiceId === TIDAL_SERVICE_ID ? "Tidal" : activeServiceId === DEEZER_SERVICE_ID ? "Deezer" : "Music Server";
+    const activeService = activeServiceId ? getMenuBrowseService(activeServiceId) : undefined;
 
-    if (!activeOption || !activeServiceId) {
+    if (!activeOption || !activeServiceId || !activeService) {
       return uc.StatusCodes.NotFound;
     }
+    // A title-path id of the list the AVR shows itself: nothing to select.
+    if (activeOption.isCurrentList) return uc.StatusCodes.Ok;
+    const activeLabel = activeService.label;
+    const activeStore = activeService.store;
 
-    const shouldTraceSelection =
-      activeServiceId === TIDAL_SERVICE_ID
-        ? consumeTraceNextTidalSelectionAfterMainMenu(entityId)
-        : activeServiceId === DEEZER_SERVICE_ID
-          ? consumeTraceNextDeezerSelectionAfterMainMenu(entityId)
-          : consumeTraceNextMusicServerSelectionAfterMainMenu(entityId);
-    const activeOptions =
-      activeServiceId === TIDAL_SERVICE_ID ? listTidalMenuOptions(entityId) : activeServiceId === DEEZER_SERVICE_ID ? listDeezerMenuOptions(entityId) : listMusicServerMenuOptions(entityId);
+    const shouldTraceSelection = activeStore.consumeTraceNextSelectionAfterMainMenu(entityId, this.avrContexts);
+    const activeOptions = activeStore.listOptions(entityId, this.avrContexts);
 
     const requestedTitle = /^Menu \d+$/.test(activeOption.title) ? activeOptions.find((item) => item.menuIndex === activeOption.menuIndex)?.title : activeOption.title;
     if (shouldTraceSelection) {
@@ -355,25 +343,16 @@ export class PlayMediaCommandHandler {
     const currentSubSource = this.avrStateApi.getSubSource(entityId);
     if (!isBrowseServiceActive(currentSource, currentSubSource, activeServiceId)) {
       await this.selectBrowseService(entityId, activeServiceId, setZonePrefix, netMenuDelay, { delayAfterSelect: true });
-    } else if (!modern && !selectedIsBrowsable) {
-      const alreadyInListMode =
-        activeServiceId === TIDAL_SERVICE_ID
-          ? consumeTidalListModeActive(entityId)
-          : activeServiceId === DEEZER_SERVICE_ID
-            ? consumeDeezerListModeActive(entityId)
-            : consumeMusicServerListModeActive(entityId);
-      if (!alreadyInListMode) {
-        const playbackStatus = this.avrStateApi.getPlaybackStatus(entityId);
-        if (["playing", "paused", "ff", "fr"].includes(playbackStatus)) {
-          await this.eiscp.command(setZonePrefix("network-usb list"));
-          await delay(netMenuDelay);
-        }
-      }
+    } else {
+      if (!modern && !selectedIsBrowsable) activeStore.consumeListModeActive(entityId, this.avrContexts);
+      await this.leavePlaybackScreen(entityId, netMenuDelay * 4);
     }
 
     let menuIndexToSelect = activeOption.menuIndex;
     if (requestedTitle) {
-      const remapped = activeOptions.find((item) => item.title === requestedTitle);
+      // By segment when known: a title can occur more than once in a list (`Title#2` in a title-path id); the first
+      // item with the title would be the wrong one.
+      const remapped = activeOption.segment ? findBySegment(activeOptions, activeOption.segment) : activeOptions.find((item) => item.title === requestedTitle);
       if (remapped && remapped.menuIndex !== activeOption.menuIndex) {
         log.debug("%s [%s] remapped %s selection '%s' from index %d to %d", logSource, entityId, activeLabel, requestedTitle, activeOption.menuIndex, remapped.menuIndex);
         menuIndexToSelect = remapped.menuIndex;
@@ -384,43 +363,16 @@ export class PlayMediaCommandHandler {
       log.info("%s [%s] TRACE final %s selection index=%d source=%s subsource=%s", logSource, entityId, activeLabel, menuIndexToSelect, currentSource, currentSubSource);
     }
 
-    if (activeServiceId === TIDAL_SERVICE_ID) {
-      const tidalState = getTidalBrowseState(entityId);
-      if (tidalState) {
-        tidalState.browseListFrozen = !selectedIsBrowsable;
-        if (!selectedIsBrowsable) {
-          tidalState.nowPlayingTitle = selectedTitle;
-        }
-      }
-    } else if (activeServiceId === DEEZER_SERVICE_ID) {
-      const deezerState = getDeezerBrowseState(entityId);
-      if (deezerState) {
-        deezerState.browseListFrozen = !selectedIsBrowsable;
-        if (!selectedIsBrowsable) {
-          deezerState.nowPlayingTitle = selectedTitle;
-        }
-      }
-    } else {
-      const musicServerState = getMusicServerBrowseState(entityId);
-      if (musicServerState) {
-        musicServerState.browseListFrozen = !selectedIsBrowsable;
-        if (!selectedIsBrowsable) {
-          musicServerState.nowPlayingTitle = selectedTitle;
-        }
+    const activeState = activeStore.getBrowseState(entityId, this.avrContexts);
+    if (activeState) {
+      activeState.browseListFrozen = !selectedIsBrowsable;
+      if (!selectedIsBrowsable) {
+        activeState.nowPlayingTitle = selectedTitle;
       }
     }
-    if (modern && activeServiceId === MUSIC_SERVER_SERVICE_ID) {
-      const musicServerState = getMusicServerBrowseState(entityId);
-      log.info("%s [%s] selecting %s menu index=%d layer=%s title='%s'", logSource, entityId, activeLabel, menuIndexToSelect, musicServerState?.nlsLayerNumber ?? 0, selectedTitle);
-      await this.eiscp.raw(musicServerSelectCommand(menuIndexToSelect, musicServerState?.nlsLayerNumber));
-    } else if (modern && activeServiceId === TIDAL_SERVICE_ID) {
-      const tidalState = getTidalBrowseState(entityId);
-      log.info("%s [%s] selecting %s menu index=%d layer=%s title='%s'", logSource, entityId, activeLabel, menuIndexToSelect, tidalState?.nlsLayerNumber ?? 0, selectedTitle);
-      await this.eiscp.raw(xmlBrowseSelectCommand(menuIndexToSelect, tidalState?.nlsLayerNumber));
-    } else if (modern && activeServiceId === DEEZER_SERVICE_ID) {
-      const deezerState = getDeezerBrowseState(entityId);
-      log.info("%s [%s] selecting %s menu index=%d layer=%s title='%s'", logSource, entityId, activeLabel, menuIndexToSelect, deezerState?.nlsLayerNumber ?? 0, selectedTitle);
-      await this.eiscp.raw(xmlBrowseSelectCommand(menuIndexToSelect, deezerState?.nlsLayerNumber));
+    if (modern) {
+      log.info("%s [%s] selecting %s menu index=%d layer=%s title='%s'", logSource, entityId, activeLabel, menuIndexToSelect, activeState?.nlsLayerNumber ?? 0, selectedTitle);
+      await this.eiscp.raw(xmlBrowseSelectCommand(menuIndexToSelect, activeState?.nlsLayerNumber));
     } else {
       await this.eiscp.raw(`NLSI${String(menuIndexToSelect).padStart(5, "0")}`);
     }

@@ -1,8 +1,13 @@
+import { PRESET_BAND_DAB } from "./avrInfoStore.js";
+import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
-import { ConfigManager, IntegrationConfig, buildEntityId } from "./configManager.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
+import { IntegrationConfig } from "./configConstants.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { SONG_INFO } from "./constants.js";
+import { getCanonicalServiceName } from "./serviceDetector.js";
+import { toServiceId } from "./networkServices.js";
 import { TuneInPreloader } from "./tuneInPreloader.js";
 import { ZoneAgnosticMediaStateStore } from "./zoneAgnosticMediaState.js";
 import { ZoneMediaRenderer } from "./zoneMediaRenderer.js";
@@ -11,7 +16,7 @@ import { ZoneAgnosticServiceCommandRouter } from "./zoneAgnosticServiceCommandRo
 import { ZoneAgnosticFrontPanelRouter } from "./zoneAgnosticFrontPanelRouter.js";
 import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
 import type { AvrStateApi } from "./types.js";
-import { findTunerPresetByName } from "./tunerPresetStore.js";
+import type { AvrContextRegistry } from "./avrContext.js";
 import type { NetworkNavigationMode } from "./configConstants.js";
 
 const logSource = "zoneAgnosticUpdateProcessor:";
@@ -20,6 +25,8 @@ export class ZoneAgnosticUpdateProcessor {
   public static readonly ZONE_AGNOSTIC_COMMANDS = new Set<string>(["IFA", "DSN", "NST", "NLT", "NLT_CONTEXT", "NLS", "NLA", "FLD", "NTM", "metadata", "avr-info"]);
 
   private readonly mediaStateStore = new ZoneAgnosticMediaStateStore();
+  // Per physical AVR: the DAB station name the preset slot was last asked for (see handleDsn).
+  private readonly slotAskedForStation = new Map<string, string>();
   private readonly tuneInPreloader: TuneInPreloader;
   private readonly mediaRenderer: ZoneMediaRenderer;
   private readonly serviceAdapters: ZoneAgnosticServiceAdapter[];
@@ -31,37 +38,49 @@ export class ZoneAgnosticUpdateProcessor {
     private readonly driver: uc.IntegrationAPI,
     config: IntegrationConfig,
     private readonly eiscpInstance: EiscpDriver,
-    private readonly state: AvrStateApi
+    private readonly state: AvrStateApi,
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly mediaServices: MediaBrowserServices,
+    private readonly configSource: ConfigSource
   ) {
     this.config = config;
-    this.tuneInPreloader = new TuneInPreloader(eiscpInstance, (entityId) => this.mediaStateStore.getPhysicalAvrId(entityId));
+    this.tuneInPreloader = new TuneInPreloader(eiscpInstance, (entityId) => this.mediaStateStore.getPhysicalAvrId(entityId), this.avrContexts, this.mediaServices);
     this.mediaRenderer = new ZoneMediaRenderer(driver, config, this.mediaStateStore, this.state);
     this.serviceAdapters = [
       new TuneInZoneAgnosticAdapter({
+        avrContexts: this.avrContexts,
         state: this.state,
+        mediaBrowserServices: this.mediaServices,
         getPhysicalAvrId: (entityId) => this.getPhysicalAvrId(entityId),
         getNetworkNavigationMode: (entityId) => this.getNetworkNavigationMode(entityId),
         isTuneInFullMenu: (zoneEntityId) => this.isTuneInFullMenu(zoneEntityId),
         preloadTuneInPresets: (sourceEntityId) => this.preloadTuneInPresets(sourceEntityId)
       }),
       new TidalZoneAgnosticAdapter({
+        avrContexts: this.avrContexts,
         state: this.state,
+        mediaBrowserServices: this.mediaServices,
         getPhysicalAvrId: (entityId) => this.getPhysicalAvrId(entityId),
         getNetworkNavigationMode: (entityId) => this.getNetworkNavigationMode(entityId)
       }),
       new DeezerZoneAgnosticAdapter({
+        avrContexts: this.avrContexts,
         state: this.state,
+        mediaBrowserServices: this.mediaServices,
         getPhysicalAvrId: (entityId) => this.getPhysicalAvrId(entityId),
         getNetworkNavigationMode: (entityId) => this.getNetworkNavigationMode(entityId)
       }),
       new MusicServerZoneAgnosticAdapter({
+        avrContexts: this.avrContexts,
         state: this.state,
+        mediaBrowserServices: this.mediaServices,
         getPhysicalAvrId: (entityId) => this.getPhysicalAvrId(entityId),
         getNetworkNavigationMode: (entityId) => this.getNetworkNavigationMode(entityId)
       })
     ];
     this.serviceCommandRouter = new ZoneAgnosticServiceCommandRouter(this.serviceAdapters);
     this.frontPanelRouter = new ZoneAgnosticFrontPanelRouter({
+      avrContexts: this.avrContexts,
       driver,
       eiscpInstance,
       state: this.state,
@@ -113,8 +132,9 @@ export class ZoneAgnosticUpdateProcessor {
   }
 
   // Detect if FLD display text shows now-playing (e.g., "Spotify / Track Title") vs service name alone
-  private isNowPlayingDisplay(displayText: string, serviceName: string): boolean {
-    return displayText.toLowerCase().includes(serviceName.toLowerCase() + " / ");
+  private isNowPlayingDisplay(displayText: string, serviceId: string): boolean {
+    const displayName = getCanonicalServiceName(serviceId) ?? serviceId;
+    return displayText.toLowerCase().includes(displayName.toLowerCase() + " / ");
   }
 
   private async maybeRequestSongInfo(serviceName: string, zoneCount: number): Promise<void> {
@@ -141,15 +161,11 @@ export class ZoneAgnosticUpdateProcessor {
   }
 
   private async isTuneInFullMenu(zoneEntityId: string): Promise<boolean> {
-    const cfg = ConfigManager.get();
-    const avr = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === zoneEntityId);
-    return String(avr?.tuneinMenuStyle ?? "").toLowerCase() === "full";
+    return String(findAvrConfig(this.configSource, zoneEntityId)?.tuneinMenuStyle ?? "").toLowerCase() === "full";
   }
 
   private getNetworkNavigationMode(zoneEntityId: string): NetworkNavigationMode {
-    const cfg = ConfigManager.get();
-    const avr = cfg?.avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === zoneEntityId);
-    return avr?.networkNavigationMode ?? "modern";
+    return findAvrConfig(this.configSource, zoneEntityId)?.networkNavigationMode ?? "modern";
   }
 
   private async preloadTuneInPresets(entityId: string): Promise<void> {
@@ -212,19 +228,37 @@ export class ZoneAgnosticUpdateProcessor {
 
   async handleDsn(sourceEntityId: string, stationName: string, eventZone: string): Promise<void> {
     this.state.setSource(sourceEntityId, "dab", this.eiscpInstance, eventZone, this.driver);
+    const physicalAvrId = this.getPhysicalAvrId(sourceEntityId);
+    // While tuning to a preset the AVR first sends an empty DSN, then the name: an empty DSN leaves the selection.
+    // A name that is no DAB preset does not tell whether the AVR left the preset: stations change their name (the
+    // preset "SkyRadio" broadcasting "Sky Xmas"). The slot does tell, so the AVR is asked for it and its PRS answer
+    // sets or clears the selection.
+    const name = stationName.trim();
+    const label = name ? this.avrContexts.get(physicalAvrId).tunerPresets.labelForName(name, PRESET_BAND_DAB) : undefined;
 
-    const affectedZones = this.state.getEntitiesByPhysicalAvrAndSource(this.getPhysicalAvrId(sourceEntityId), "dab");
+    const affectedZones = this.state.getEntitiesByPhysicalAvrAndSource(physicalAvrId, "dab");
     for (const zoneEntityId of affectedZones) {
       this.mediaStateStore.updateNowPlaying(zoneEntityId, "dab", {
         station: stationName,
         artist: "DAB Radio"
       });
-      const physicalAvrId = this.getPhysicalAvrId(zoneEntityId);
-      const preset = findTunerPresetByName(physicalAvrId, stationName);
-      this.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
-        [uc.SelectAttributes.CurrentOption]: preset?.name ?? ""
-      });
+      if (label) {
+        this.driver.updateEntityAttributes(`${zoneEntityId}_tuner_presets`, {
+          [uc.SelectAttributes.CurrentOption]: label
+        });
+      }
       await this.renderZoneMedia(zoneEntityId, true);
+    }
+    // On DAB the AVR's display shows the station name, but a preset recall brings no front panel text (FLD) by
+    // itself: without this the sensor keeps the previous station. The empty DSN while tuning leaves it.
+    if (name) this.updateFrontPanelDisplay(affectedZones, name);
+
+    // Asked once per name: the AVR repeats the same DSN (in bursts, and on every state query).
+    if (label) {
+      this.slotAskedForStation.delete(physicalAvrId);
+    } else if (name && affectedZones.length > 0 && this.slotAskedForStation.get(physicalAvrId) !== name) {
+      this.slotAskedForStation.set(physicalAvrId, name);
+      await this.eiscpInstance.raw("PRSQSTN");
     }
 
     log.info("%s DAB station set to %s (updated %d zone(s))", logSource, stationName, affectedZones.length);
@@ -233,11 +267,12 @@ export class ZoneAgnosticUpdateProcessor {
   async handleNlt(sourceEntityId: string, serviceName: string, eventZone: string): Promise<void> {
     const netZones = this.getNetZones(sourceEntityId);
     const affectedZones = this.ensureNonEmpty(netZones, sourceEntityId);
-    const normalizedService = serviceName.toLowerCase().replace(/\s+/g, "-");
+    const normalizedService = toServiceId(serviceName);
     const enteringZones: string[] = [];
 
     for (const zoneEntityId of affectedZones) {
       const previousSubSource = this.state.getSubSource(zoneEntityId);
+      this.state.clearServiceEntryPending(zoneEntityId); // the AVR confirmed the service: entry runs once
       this.state.setSubSource(zoneEntityId, serviceName, this.eiscpInstance, eventZone, this.driver);
       // Track zones entering this service for adapter initialization
       if (previousSubSource !== normalizedService) {

@@ -2,7 +2,7 @@
 
 This integration creates a list of simple commands which are available for you in Web Configurator.
 
-These are the available `simple commands` in `v1.0.0` (631 commands):
+These are the available `simple commands` in `v1.1.0` (634 commands):
 
 - `ACCUEQ_OFF`
 - `ACCUEQ_ON_EX_FRONT_L_R`
@@ -42,6 +42,9 @@ These are the available `simple commands` in `v1.0.0` (631 commands):
 - `AV_SYNC_UP`
 - `BLUETOOTH_SETTING_OFF`
 - `BLUETOOTH_SETTING_ON`
+- `BLUETOOTH_TX_OFF`
+- `BLUETOOTH_TX_ON_MAIN_TX`
+- `BLUETOOTH_TX_ON_TX`
 - `CENTER_TEMP_LEVEL_12DB_0DB_12DB`
 - `CENTER_TEMP_LEVEL_DOWN`
 - `CENTER_TEMP_LEVEL_UP`

@@ -4,32 +4,60 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes, SelectCommands } from "@unfoldedcircle/integration-api";
 import { EiscpInstance, IPhysicalConnectionLookup, IAvrInstanceLookup } from "./types.js";
-import { buildPhysicalAvrId } from "./configManager.js";
+import { buildPhysicalAvrId } from "./configConstants.js";
 import { ensureEiscpConnected } from "./utils.js";
 import log from "./loggers.js";
 
+// Returned by sendOptionToAvr when the option was not sent because an earlier change still waits for the AVR.
+export const SELECT_OPTION_BUSY = Symbol("select option busy");
+
+// What a select entity handled by SelectEntityHandler is and how its options reach the AVR.
+export interface SelectEntitySpec {
+  // Entity ID suffix to strip when deriving the AVR entry (e.g. "_listening_mode").
+  entitySuffix: string;
+  // EISCP command name to send (e.g. "listening-mode").
+  eiscpCommand: string;
+  // Human-readable label used in log messages (e.g. "Listening Mode").
+  logLabel: string;
+  // Returns the ordered list of valid option strings for the given AVR entry.
+  getOptions: (avrEntry: string) => string[];
+  // Translate a UI option label to the eiscp argument sent to the AVR (default: identity).
+  optionToArg?: (option: string) => string;
+  // Send a selection to the AVR in a way the command table cannot express. Defaults to `eiscp.command()` with the
+  // configured command and `optionToArg`. Sends the option itself; may return the option it resolved to (e.g. a tuner
+  // preset saved without its band) so the select shows one of its own options, or SELECT_OPTION_BUSY when it sent
+  // nothing because an earlier change is not done yet (the command then answers Conflict).
+  sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<string | void | typeof SELECT_OPTION_BUSY>;
+  // The select shows a new option only when the AVR reports it, not as soon as it was sent (for a setting the AVR
+  // applies with a delay).
+  showOnlyAvrReports?: boolean;
+}
+
 export class SelectEntityHandler {
   private readonly logSource: string;
+  private readonly entitySuffix: string;
+  private readonly eiscpCommand: string;
+  private readonly logLabel: string;
+  private readonly getOptions: (avrEntry: string) => string[];
+  private readonly optionToArg: (option: string) => string;
+  private readonly sendOptionToAvr?: SelectEntitySpec["sendOptionToAvr"];
+  private readonly showOnlyAvrReports: boolean;
 
   constructor(
     private readonly driver: uc.IntegrationAPI,
     private readonly connectionManager: IPhysicalConnectionLookup,
     private readonly avrInstanceManager: IAvrInstanceLookup,
-    // Entity ID suffix to strip when deriving the AVR entry (e.g. "_listening_mode").
-    private readonly entitySuffix: string,
-    // EISCP command name to send (e.g. "listening-mode").
-    private readonly eiscpCommand: string,
-    // Human-readable label used in log messages (e.g. "Listening Mode").
-    private readonly logLabel: string,
-    // Returns the ordered list of valid option strings for the given AVR entry.
-    private readonly getOptions: (avrEntry: string) => string[],
-    // Optional: translate a UI option label to the eiscp argument sent to the AVR (default: identity).
-    private readonly optionToArg: (option: string) => string = (o) => o,
-    // Optional: send a selection to the AVR in a way the command table cannot express. Defaults to `eiscp.command()` with the configured command and `optionToArg`.
-    private readonly sendOptionToAvr?: (eiscp: EiscpInstance, avrEntry: string, zone: string, option: string) => Promise<void>
+    spec: SelectEntitySpec
   ) {
+    this.entitySuffix = spec.entitySuffix;
+    this.eiscpCommand = spec.eiscpCommand;
+    this.logLabel = spec.logLabel;
+    this.getOptions = spec.getOptions;
+    this.optionToArg = spec.optionToArg ?? ((option) => option);
+    this.sendOptionToAvr = spec.sendOptionToAvr;
+    this.showOnlyAvrReports = spec.showOnlyAvrReports ?? false;
     // Derive "listeningModeHandler:" / "inputSelectorHandler:" from the suffix.
-    this.logSource = entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
+    this.logSource = spec.entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
   }
 
   public async handle(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
@@ -73,13 +101,14 @@ export class SelectEntityHandler {
         case SelectCommands.SelectNext: {
           const i = options.indexOf(currentOption);
           if (i >= 0 && i < options.length - 1) newOption = options[i + 1];
-          else if (params?.cycle === true) newOption = options[0];
+          // UC select spec: `cycle` defaults to true when omitted.
+          else if (params?.cycle !== false) newOption = options[0];
           break;
         }
         case SelectCommands.SelectPrevious: {
           const i = options.indexOf(currentOption);
           if (i > 0) newOption = options[i - 1];
-          else if (params?.cycle === true) newOption = options[options.length - 1];
+          else if (params?.cycle !== false) newOption = options[options.length - 1];
           break;
         }
         default:
@@ -94,7 +123,9 @@ export class SelectEntityHandler {
 
       log.info("%s [%s] Setting %s to: %s", this.logSource, entity.id, this.logLabel.toLowerCase(), newOption);
       if (this.sendOptionToAvr) {
-        await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption);
+        const sent = await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption);
+        if (sent === SELECT_OPTION_BUSY) return uc.StatusCodes.Conflict;
+        newOption = sent || newOption;
       } else {
         await physicalConnection.eiscp.command({
           zone: instance.config.zone,
@@ -103,9 +134,11 @@ export class SelectEntityHandler {
         });
       }
 
-      this.driver.updateEntityAttributes(entity.id, {
-        [SelectAttributes.CurrentOption]: newOption
-      });
+      if (!this.showOnlyAvrReports) {
+        this.driver.updateEntityAttributes(entity.id, {
+          [SelectAttributes.CurrentOption]: newOption
+        });
+      }
 
       return uc.StatusCodes.Ok;
     } catch (err) {

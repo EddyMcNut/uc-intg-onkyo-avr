@@ -1,10 +1,11 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes } from "@unfoldedcircle/integration-api";
-import { AvrConfig, buildEntityId, resolveVolumeScale } from "./configManager.js";
+import { AvrConfig, buildEntityId, resolveVolumeScale } from "./configConstants.js";
 import EntityRegistrar from "./entityRegistrar.js";
 import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import { isTunerPresetModeEnabled } from "./configConstants.js";
+import type { NumberEntityHandler } from "./numberEntities.js";
 
 export interface EntityRegistration {
   enabled: (config: AvrConfig) => boolean;
@@ -19,6 +20,8 @@ export interface EntityRegistrationCoordinatorDependencies {
   inputSelectorHandler: SelectEntityHandler;
   tunerPresetsHandler: SelectEntityHandler;
   diracHandler: SelectEntityHandler;
+  bluetoothTxHandler: SelectEntityHandler;
+  numberHandler: NumberEntityHandler;
   remoteEntityCommandHandler: remoteEntityCommandHandler;
   sharedCommandHandler: (entity: uc.Entity, command: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
   registerEntity: (entity: uc.Entity, entityId: string) => void;
@@ -30,7 +33,9 @@ export interface EntityRegistrationCoordinatorDependencies {
 export class EntityRegistrationCoordinator {
   constructor(private readonly dependencies: EntityRegistrationCoordinatorDependencies) {}
 
-  register(configs: readonly AvrConfig[], buildEntityId: (config: AvrConfig) => string, createRawSend: (config: AvrConfig) => (command: string) => Promise<void>): void {
+  // Registers the entities of every zone; returns the ids of all entities registered.
+  register(configs: readonly AvrConfig[], buildEntityId: (config: AvrConfig) => string, createRawSend: (config: AvrConfig) => (command: string) => Promise<void>): string[] {
+    const registered: string[] = [];
     for (const config of configs) {
       const entityId = buildEntityId(config);
       for (const registration of this.buildRegistrations(entityId, config, createRawSend(config))) {
@@ -40,9 +45,11 @@ export class EntityRegistrationCoordinator {
         }
         const entities = [registration.create()].flat() as uc.Entity[];
         for (const entity of entities) this.dependencies.registerEntity(entity, entityId);
+        registered.push(...entities.map((entity) => entity.id));
         registration.afterRegister?.(entities);
       }
     }
+    return registered;
   }
 
   registerMediaPlayer(config: AvrConfig, createRawSend: (config: AvrConfig) => (command: string) => Promise<void>): void {
@@ -64,29 +71,39 @@ export class EntityRegistrationCoordinator {
       },
       {
         enabled: (c) => c.createRemoteEntity === true,
-        create: () => d.entityRegistrar.createRemoteEntity(entityId, d.remoteEntityCommandHandler?.handle.bind(d.remoteEntityCommandHandler) ?? (async () => uc.StatusCodes.Ok)),
+        create: () => d.entityRegistrar.createRemoteEntity(entityId, d.remoteEntityCommandHandler.handle.bind(d.remoteEntityCommandHandler)),
         disabledMessage: `[${entityId}] Remote entity disabled by user preference`
       },
       {
         enabled: () => true,
-        create: () => d.entityRegistrar.createListeningModeSelectEntity(entityId, d.listeningModeHandler?.handle.bind(d.listeningModeHandler) ?? (async () => uc.StatusCodes.Ok)),
+        create: () => d.entityRegistrar.createListeningModeSelectEntity(entityId, d.listeningModeHandler.handle.bind(d.listeningModeHandler)),
         afterRegister: () => d.updateEntityAttributes(`${entityId}_listening_mode`, { [SelectAttributes.Options]: d.entityRegistrar.getListeningModeOptions(undefined, entityId) })
       },
       {
         enabled: () => true,
-        create: () => d.entityRegistrar.createInputSelectorSelectEntity(entityId, d.inputSelectorHandler?.handle.bind(d.inputSelectorHandler) ?? (async () => uc.StatusCodes.Ok)),
+        create: () => d.entityRegistrar.createInputSelectorSelectEntity(entityId, d.inputSelectorHandler.handle.bind(d.inputSelectorHandler)),
         afterRegister: () => d.updateEntityAttributes(`${entityId}_input_selector`, { [SelectAttributes.Options]: d.entityRegistrar.getInputSelectorOptions(entityId) })
       },
       {
         enabled: (c) => isTunerPresetModeEnabled(c.createTunerPresets),
-        create: () => d.entityRegistrar.createTunerPresetsSelectEntity(entityId, d.tunerPresetsHandler?.handle.bind(d.tunerPresetsHandler) ?? (async () => uc.StatusCodes.Ok)),
+        create: () => d.entityRegistrar.createTunerPresetsSelectEntity(entityId, d.tunerPresetsHandler.handle.bind(d.tunerPresetsHandler)),
         disabledMessage: `[${entityId}] Tuner presets select entity disabled by user preference`,
         afterRegister: () => d.updateEntityAttributes(`${entityId}_tuner_presets`, { [SelectAttributes.Options]: d.entityRegistrar.getTunerPresetOptions(entityId) })
       },
       {
         enabled: (c) => c.createDiracSelectEntity !== false,
-        create: () => d.entityRegistrar.createDiracSelectEntity(entityId, d.diracHandler?.handle.bind(d.diracHandler) ?? (async () => uc.StatusCodes.Ok)),
+        create: () => d.entityRegistrar.createDiracSelectEntity(entityId, d.diracHandler.handle.bind(d.diracHandler)),
         disabledMessage: `[${entityId}] Dirac select entity disabled by user preference`
+      },
+      {
+        // An AVR-wide setting: one select, with the main zone.
+        enabled: (c) => c.createBluetoothTxSelectEntity !== false && c.zone === "main",
+        create: () => d.entityRegistrar.createBluetoothTxSelectEntity(entityId, d.bluetoothTxHandler.handle.bind(d.bluetoothTxHandler))
+      },
+      {
+        // Extra entities next to the sensors; the eISCP commands they send are the main zone's.
+        enabled: (c) => c.createNumberEntities !== false && c.zone === "main",
+        create: () => d.entityRegistrar.createNumberEntities(entityId, d.numberHandler.handle.bind(d.numberHandler))
       }
     ];
   }

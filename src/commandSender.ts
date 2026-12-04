@@ -1,24 +1,30 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { EiscpDriver } from "./eiscp.js";
-import { buildEntityId, DEFAULT_QUEUE_THRESHOLD, IntegrationConfig, physicalAvrIdFromEntityId, resolveVolumeScale } from "./configManager.js";
+import { buildEntityId, DEFAULT_QUEUE_THRESHOLD, IntegrationConfig, physicalAvrIdFromEntityId } from "./configConstants.js";
+import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { ICommandReceiver, AvrStateApi } from "./types.js";
-import { ZONE_VOLUME_PREFIX, ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
+import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
 import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
 import log from "./loggers.js";
-import { toHex, ensureEiscpConnected } from "./utils.js";
-import { browseMedia, isMediaBrowsingAvailable } from "./mediaBrowser.js";
+import { ensureEiscpConnected } from "./utils.js";
+import type { MediaBrowser } from "./mediaBrowser.js";
 import { PlayMediaCommandHandler } from "./playMediaCommandHandler.js";
+import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { findAvrSourceId, getAvrSourcesByPhysicalId } from "./avrSourceCatalog.js";
 import { stripInputSourceMarker } from "./inputSourcePresentation.js";
 import { isNetworkInputSource } from "./inputSourcePreferences.js";
-import { resetDeezerBrowseState } from "./deezerBrowserStore.js";
-import { resetMusicServerBrowseState } from "./musicServerBrowserStore.js";
-import { resetTidalBrowseState } from "./tidalBrowserStore.js";
 import { resetTuneInMenuBrowseState } from "./tuneInMenuStore.js";
+import { toServiceId } from "./networkServices.js";
+import type { AvrContextRegistry } from "./avrContext.js";
+import { getMenuBrowseService } from "./menuBrowseServices.js";
+import { DEEZER_SERVICE_ID, MUSIC_SERVER_SERVICE_ID, TIDAL_SERVICE_ID, TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
+import { sendBluetoothTxSimpleCommand } from "./bluetoothTransmitter.js";
 
 const logSource = "commandSender:";
+// Services that are marked active as soon as they are selected, before the AVR confirms the switch.
+const OPTIMISTIC_SUB_SOURCES = new Set([TUNEIN_SERVICE_ID, TIDAL_SERVICE_ID, DEEZER_SERVICE_ID, MUSIC_SERVER_SERVICE_ID, "spotify"]);
 
 export class CommandSender {
   private driver: uc.IntegrationAPI;
@@ -28,20 +34,40 @@ export class CommandSender {
   private commandReceiver: ICommandReceiver | undefined;
   private playMediaCommandHandler: PlayMediaCommandHandler;
 
-  constructor(driver: uc.IntegrationAPI, config: IntegrationConfig, eiscp: EiscpDriver, avrStateApi: AvrStateApi, commandReceiver: ICommandReceiver | undefined) {
+  constructor(
+    driver: uc.IntegrationAPI,
+    config: IntegrationConfig,
+    eiscp: EiscpDriver,
+    avrStateApi: AvrStateApi,
+    commandReceiver: ICommandReceiver | undefined,
+    private readonly avrContexts: AvrContextRegistry,
+    private readonly mediaBrowser: MediaBrowser
+  ) {
     this.driver = driver;
     this.config = config;
     this.eiscp = eiscp;
     this.avrStateApi = avrStateApi;
     this.commandReceiver = commandReceiver;
-    this.playMediaCommandHandler = new PlayMediaCommandHandler(this.eiscp, this.avrStateApi, this.commandReceiver);
+    this.playMediaCommandHandler = new PlayMediaCommandHandler(this.eiscp, this.avrStateApi, this.commandReceiver, this.avrContexts, this.mediaBrowser.services);
   }
 
   public updateConfig(config: IntegrationConfig): void {
     this.config = config;
   }
 
+  // Never rejects: the Integration API awaits this inside its WebSocket message listener without a catch, so a
+  // rejection there (e.g. "Send command while not connected" when the AVR drops the connection while a command waits
+  // in the send queue) would end the whole integration process.
   async sharedCmdHandler(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
+    try {
+      return await this.dispatchCommand(entity, cmdId, params);
+    } catch (err) {
+      log.error("%s [%s] media-player command '%s' failed: %s", logSource, entity.id, cmdId, err);
+      return uc.StatusCodes.ServerError;
+    }
+  }
+
+  private async dispatchCommand(entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }): Promise<uc.StatusCodes> {
     const entityParts = entity.id.split(" ");
     if (entityParts.length < 3) {
       log.error("%s [%s] Cannot route command: entity id does not contain model, host, and zone", logSource, entity.id);
@@ -74,7 +100,7 @@ export class CommandSender {
         log.debug("%s [%s] ignoring unsupported media-player command '%s'", logSource, entity.id, cmdId);
         return uc.StatusCodes.Ok;
       }
-      return this.handleSimpleCommand(cmdId, zone);
+      return this.handleSimpleCommand(entity.id, cmdId, zone);
     }
 
     return handler(entity, zone, setZonePrefix, params, targetAvr, queueThreshold);
@@ -87,7 +113,7 @@ export class CommandSender {
       zone: string,
       setZonePrefix: (cmd: string) => string,
       params: { [key: string]: string | number | boolean } | undefined,
-      targetAvr: import("./configManager.js").AvrConfig,
+      targetAvr: import("./configConstants.js").AvrConfig,
       queueThreshold: number
     ) => Promise<uc.StatusCodes>
   >([
@@ -137,17 +163,11 @@ export class CommandSender {
       uc.MediaPlayerCommands.Volume,
       async (_e, zone, _sz, params) => {
         if (params?.volume === undefined) return uc.StatusCodes.Ok;
-        const volumeDisplay = String(this.config.volumeDisplay ?? "absolute").toLowerCase() === "relative" ? "relative" : "absolute";
-        if (volumeDisplay !== "absolute") {
+        if (isRelativeVolumeDisplay(this.config)) {
           log.debug("%s volume set to relative so slider is ignored.", logSource);
           return uc.StatusCodes.Ok;
         }
-        const sliderValue = Math.max(0, Math.min(100, Number(params.volume)));
-        const volumeScale = resolveVolumeScale(this.config.volumeScale);
-        const adjustVolumeDispl = this.config.adjustVolumeDispl ?? true;
-        const avrDisplayValue = Math.round((sliderValue * volumeScale) / 100);
-        const eiscpValue = adjustVolumeDispl ? avrDisplayValue * 2 : avrDisplayValue;
-        await this.eiscp.rawIfAvailable(`${ZONE_VOLUME_PREFIX[zone]}${toHex(eiscpValue, 2)}`);
+        await this.eiscp.rawLatest(absoluteVolumeCommand(zone, Number(params.volume), this.config));
         return uc.StatusCodes.Ok;
       }
     ],
@@ -174,10 +194,10 @@ export class CommandSender {
         // before validating or resolving the command.
         const request = stripInputSourceMarker(params.source).toLowerCase();
         const physicalAvrId = physicalAvrIdFromEntityId(_e.id);
-        const reportedSourceId = physicalAvrId ? findAvrSourceId(physicalAvrId, request) : undefined;
+        const reportedSourceId = physicalAvrId ? findAvrSourceId(physicalAvrId, request, this.avrContexts) : undefined;
         const isNetworkService = isNetworkInputSource(reportedSourceId ?? request, request);
         const discoveredSourceName =
-          physicalAvrId && reportedSourceId ? getAvrSourcesByPhysicalId(physicalAvrId).find((input) => input.id.toLowerCase() === reportedSourceId.toLowerCase())?.name : undefined;
+          physicalAvrId && reportedSourceId ? getAvrSourcesByPhysicalId(physicalAvrId, this.avrContexts).find((input) => input.id.toLowerCase() === reportedSourceId.toLowerCase())?.name : undefined;
         if (request.startsWith("raw ")) {
           const rawCmd = request.substring(3).trim().toUpperCase();
           if (rawCmd.length > MAX_LENGTHS.RAW_COMMAND) {
@@ -206,7 +226,7 @@ export class CommandSender {
         } else if (INPUT_NAMES_SET.has(request)) {
           this.resetBrowseStateBeforeSourceSelection(_e.id, request);
           await this.eiscp.command(sz(`input-selector ${request}`));
-        } else if (physicalAvrIdFromEntityId(_e.id) && findAvrSourceId(physicalAvrIdFromEntityId(_e.id)!, request)) {
+        } else if (physicalAvrIdFromEntityId(_e.id) && findAvrSourceId(physicalAvrIdFromEntityId(_e.id)!, request, this.avrContexts)) {
           this.resetBrowseStateBeforeSourceSelection(_e.id, request);
           await this.eiscp.command({ zone, command: "input-selector", args: request });
         } else {
@@ -226,7 +246,7 @@ export class CommandSender {
         // the parser may suppress the matching FLD event as redundant. Update
         // the sensor from the selected source immediately instead of leaving
         // the previous DAB/TuneIn display in place.
-        if (isNetworkService && typeof this.driver.updateEntityAttributes === "function") {
+        if (isNetworkService) {
           this.driver.updateEntityAttributes(`${_e.id}_front_panel_display_sensor`, {
             [uc.SensorAttributes.State]: uc.SensorStates.On,
             [uc.SensorAttributes.Value]: discoveredSourceName ?? stripInputSourceMarker(params.source)
@@ -246,8 +266,8 @@ export class CommandSender {
       "browse",
       async (entity) => {
         const subSource = this.avrStateApi.getSubSource(entity.id);
-        if (isMediaBrowsingAvailable(entity.id, subSource)) {
-          await browseMedia(entity.id, { paging: new uc.Paging(1, 50) } as uc.BrowseOptions);
+        if (this.mediaBrowser.isMediaBrowsingAvailable(entity.id, subSource)) {
+          await this.mediaBrowser.browseMedia(entity.id, { paging: new uc.Paging(1, 50) } as uc.BrowseOptions);
         }
         return uc.StatusCodes.Ok;
       }
@@ -255,12 +275,22 @@ export class CommandSender {
     [
       uc.MediaPlayerCommands.PlayMedia,
       async (entity, _zone, sz, params, targetAvr) => {
+        // A title-path id the list the AVR shows cannot serve (a saved id, e.g. in an activity, used while the AVR
+        // shows another list, service or input): navigate there by title through the entity's own browse first.
+        const target = pathTargetOf(typeof params?.media_id === "string" ? params.media_id : undefined);
+        const browse = (entity as uc.MediaPlayer).browse;
+        if (target && typeof browse === "function" && !isNavigating(entity.id)) {
+          const navigation = createPathNavigationContext(entity.id, browse, this.avrStateApi, this.avrContexts, () => this.eiscp.command(sz("input-selector net")));
+          if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
+        }
         const status = await this.playMediaCommandHandler.handle({
           entityId: entity.id,
           mediaId: typeof params?.media_id === "string" ? params.media_id : undefined,
           mediaType: typeof params?.media_type === "string" ? params.media_type : undefined,
           netMenuDelay: targetAvr.netMenuDelay,
           networkNavigationMode: targetAvr.networkNavigationMode,
+          tuneinPresetPosition: targetAvr.tuneinPresetPosition,
+          returnToList: params?.return_to_list === true,
           setZonePrefix: sz
         });
         return status;
@@ -338,11 +368,13 @@ export class CommandSender {
     ]
   ]);
 
-  private async handleSimpleCommand(cmdId: string, zone: string): Promise<uc.StatusCodes> {
+  private async handleSimpleCommand(entityId: string, cmdId: string, zone: string): Promise<uc.StatusCodes> {
     const commandStr = SIMPLE_COMMANDS_MAP[cmdId];
     if (!commandStr) {
       return uc.StatusCodes.NotImplemented;
     }
+    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entityId, this.eiscp, this.avrContexts);
+    if (bluetoothTx !== undefined) return bluetoothTx;
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s executing simple command '%s' → %s", logSource, cmdId, zonePrefixed);
@@ -351,26 +383,29 @@ export class CommandSender {
   }
 
   private resetBrowseStateBeforeSourceSelection(entityId: string, source: string): void {
-    const normalized = stripInputSourceMarker(source).toLowerCase().replace(/\s+/g, "-");
+    // Service id from any spelling: "TuneIn Radio" -> tunein, "musicserver" / "Music Server" -> music-server.
+    const serviceId = toServiceId(stripInputSourceMarker(source));
     const avr = this.config.avrs?.find((candidate) => buildEntityId(candidate.model, candidate.ip, candidate.zone) === entityId);
-    if ((normalized === "tunein" || normalized === "tunein-radio") && avr?.tuneinMenuStyle === "full") {
+    if (serviceId === TUNEIN_SERVICE_ID && avr?.tuneinMenuStyle === "full") {
       // Full Menu can be opened before the AVR sends its service notification.
       // Keep the learned display name out of routing and discard stale menus.
       // My Presets retains its service-entry notification/preload lifecycle.
-      resetTuneInMenuBrowseState(entityId);
-      this.avrStateApi.setSubSource(entityId, "tunein");
+      resetTuneInMenuBrowseState(entityId, this.avrContexts);
+      this.avrStateApi.setSubSource(entityId, TUNEIN_SERVICE_ID);
       return;
     }
-    if (normalized === "tidal") resetTidalBrowseState(entityId);
-    else if (normalized === "deezer") resetDeezerBrowseState(entityId);
-    else if (normalized === "music-server" || normalized === "musicserver") resetMusicServerBrowseState(entityId);
+    getMenuBrowseService(serviceId)?.store.resetState(entityId, this.avrContexts);
 
     // The AVR reports the new NLT service entry shortly after accepting the
     // source command. Mark the requested service active immediately so a
     // browse request arriving in that gap cannot be handled by the previous
     // service's handler or return its cached menu.
-    if (normalized === "tidal" || normalized === "deezer" || normalized === "music-server" || normalized === "musicserver" || normalized === "spotify" || normalized === "tunein") {
-      this.avrStateApi.setSubSource(entityId, normalized === "musicserver" ? "music-server" : normalized);
+    if (OPTIMISTIC_SUB_SOURCES.has(serviceId)) {
+      this.avrStateApi.setSubSource(entityId, serviceId);
+      // TuneIn My Presets (modern and legacy) preloads the presets on the service entry that the AVR's "TuneIn Radio"
+      // header triggers. With the sub-source already set that header no longer counts as a change, so mark the
+      // entry as pending. (Matching "TuneIn Radio" by its spelling once skipped the optimistic set, which hid this.)
+      if (serviceId === TUNEIN_SERVICE_ID) this.avrStateApi.markServiceEntryPending(entityId, serviceId);
     }
   }
 }

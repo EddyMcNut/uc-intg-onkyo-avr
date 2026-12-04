@@ -8,10 +8,11 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      // These files are generated command/mapping data or integration-wiring/network transport
-      // rather than practical unit-test targets.
-      exclude: ["src/eiscp-commands.ts", "src/eiscp-mappings.ts", "src/driver.ts", "src/eiscp.ts", "src/setupHandler.ts"],
+      // Generated command/mapping data only; all hand-written code is measured.
+      exclude: ["src/eiscp-commands.ts", "src/eiscp-mappings.ts"],
       reporter: ["text-summary", "lcov"],
+      // CI fails when coverage drops below these (about one point under the level reached; raise them as it grows).
+      thresholds: { statements: 89, branches: 82, functions: 87, lines: 90 }
     },
   },
 });

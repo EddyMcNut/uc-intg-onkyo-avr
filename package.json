@@ -1,7 +1,7 @@
 {
   "name": "uc-intg-onkyo-avr",
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Onkyo/Pioneer/Integra AVR custom integration for Unfolded Circle Remotes",
   "main": "dist/driver.js",
   "engines": {
@@ -11,16 +11,18 @@
     "format": "prettier --write .",
     "check-version": "node scripts/check-version.mjs",
     "generate-simplecommands-doc": "npm run build && node scripts/generate-simplecommands-doc.mjs && npm run check-version",
-    "code-check": "prettier --check . && eslint .",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "code-check": "prettier --check . && eslint . && npm run typecheck",
     "lint": "eslint --fix",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "test": "npm run build && vitest run",
+    "test:ci": "vitest run --coverage --reporter=verbose --reporter=junit --outputFile=test-results.xml",
     "test:watch": "vitest",
     "coverage": "npm run build && vitest run --coverage",
     "start": "npm run build && node scripts/generate-simplecommands-doc.mjs && node dist/driver.js"
   },
   "dependencies": {
-    "@unfoldedcircle/integration-api": "0.5.0"
+    "@unfoldedcircle/integration-api": "0.6.0"
   },
   "repository": {
     "type": "git",
@@ -41,21 +43,20 @@
   },
   "homepage": "https://github.com/EddyMcNut/uc-intg-onkyo-avr",
   "overrides": {
-    "js-yaml": "3.14.2"
+    "js-yaml": "3.14.2",
+    "minimatch": "11.0.8"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@types/node-fetch": "^2.6.13",
+    "@types/node": "26.6.11",
     "@types/ws": "^8.18.2",
-    "@typescript-eslint/eslint-plugin": "8.72.1",
-    "@typescript-eslint/parser": "8.72.1",
-    "@vitest/coverage-v8": "5.1.0",
-    "eslint": "10.14.0",
-    "eslint-config-prettier": "^10.1.8",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
-    "prettier": "3.9.10",
-    "ts-node": "10.9.2",
+    "prettier": "3.10.2",
     "typescript": "6.0.x",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
