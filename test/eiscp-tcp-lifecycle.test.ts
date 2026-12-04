@@ -235,15 +235,15 @@ describe("EiscpDriver TCP lifecycle", () => {
   });
 
   it("sends nothing at all while idle, also when the AVR stays silent", async () => {
-    const received: Buffer[] = [];
-    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data)));
+    const received: string[] = [];
+    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data.toString("latin1"))));
     const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, replyTimeoutMs: 50 }, testAvrContexts, testConfigStore);
     await driver.connect();
     await driver.waitForConnect(1000);
 
     await new Promise((resolve) => setTimeout(resolve, 500));
 
-    expect(Buffer.concat(received).length).toBe(0);
+    expect(received.join("").length).toBe(0);
     expect(driver.connected).toBe(true);
     driver.disconnect();
     await closeServer(server);
