@@ -85,6 +85,8 @@ export class ConfigPersistenceManager {
       inputSourceLayout: parsedConfig.inputSourceLayoutValue,
       networkInputMarker: parsedConfig.networkInputMarkerValue,
       idInputSources: this.buildInputSources(parsedConfig, parsedConfig.modelName, parsedConfig.ipVal),
+      // Not part of the form: keep the commands that button mappings and activities may use.
+      inputCommands: this.configStore.get().avrs?.find((avr) => avr.model === parsedConfig.modelName && avr.ip === parsedConfig.ipVal)?.inputCommands,
       volumeDisplay: parsedConfig.volumeDisplayValue,
       adjustVolumeDispl: parsedConfig.adjustVolumeDisplValue,
       entityNameStyle: parsedConfig.entityNameStyleValue,

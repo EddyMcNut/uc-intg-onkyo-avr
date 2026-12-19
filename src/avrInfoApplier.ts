@@ -8,12 +8,13 @@ import { configPatchFor, resolveAvrInfo, type AvrInfoZoneResolution } from "./av
 import { physicalAvrIdFromEntityId, type AvrConfig, type IntegrationConfig } from "./configConstants.js";
 import type { ConfigStore } from "./configManager.js";
 import type { EntityPublisher } from "./entityPublisher.js";
+import { rememberInputCommands } from "./learnedSimpleCommands.js";
 import log from "./loggers.js";
 
 const logSource = "avrInfoApplier:";
 
 export interface AvrInfoApplierDeps {
-  configStore: Pick<ConfigStore, "load" | "patchAvr">;
+  configStore: Pick<ConfigStore, "load" | "patchAvr" | "get" | "save">;
   avrContexts: AvrContextRegistry;
   publisher: EntityPublisher;
   // The integration config the driver runs with, and how to replace it after values were stored.
@@ -41,6 +42,12 @@ export class AvrInfoApplier {
     if (resolution.presetsUpdate) {
       const { zoneEntry, names } = resolution.presetsUpdate;
       log.debug("%s [%s] Tuner presets collected from the AVR: %d station(s): %s", logSource, zoneEntry, names.length, names.join(", "));
+    }
+
+    // Before the entities below are registered again, so those include the new commands as well.
+    if (physicalAVR && rememberInputCommands(this.d.configStore, physicalAVR, this.d.avrContexts.get(physicalAVR).inputs.list())) {
+      this.d.setConfig(this.d.configStore.load());
+      for (const zone of resolution.zones) this.d.publisher.publishLearnedCommands(zone.avrConfig);
     }
 
     const changedZones: AvrConfig[] = [];

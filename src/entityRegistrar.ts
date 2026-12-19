@@ -5,6 +5,7 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { Select, SelectStates } from "@unfoldedcircle/integration-api";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { ALL_SIMPLE_COMMANDS } from "./simpleCommands.js";
+import { learnedSimpleCommandsOf } from "./learnedSimpleCommands.js";
 import { getCompatibleListeningModes } from "./listeningModeFilters.js";
 import { findAvrConfig, type ConfigStore } from "./configManager.js";
 import { AVR_DEFAULTS, buildPhysicalAvrId } from "./configConstants.js";
@@ -34,7 +35,7 @@ import {
 } from "./mediaBrowser.js";
 import { createMenuBrowseHandler } from "./menuBrowseHandler.js";
 import { createNumberEntities } from "./numberEntities.js";
-import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
+import { createPathNavigationContext, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { tidalStore } from "./tidalBrowserStore.js";
 import { deezerStore } from "./deezerBrowserStore.js";
 import { musicServerStore } from "./musicServerBrowserStore.js";
@@ -45,6 +46,7 @@ import { DIRAC_OPTION_LABELS } from "./diracSelect.js";
 import { createRemoteEntity as buildRemoteEntity } from "./remoteEntity.js";
 import type { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
+import { NavigationStopped } from "./netMenuControl.js";
 import { BLUETOOTH_TX_OPTIONS } from "./bluetoothTransmitter.js";
 
 const logSource = "entityRegistrar:";
@@ -244,7 +246,7 @@ export default class EntityRegistrar {
         deviceClass: uc.MediaPlayerDeviceClasses.Receiver,
         options: {
           volume_steps: volumeScale,
-          simple_commands: ALL_SIMPLE_COMMANDS,
+          simple_commands: [...ALL_SIMPLE_COMMANDS, ...this.getLearnedSimpleCommands(avrEntry)],
           // Browse always returns title-path ids (bit 0; see titlePathIds.ts). Not declaring it means UC's default 5
           // (bit 0 + bit 2); there is no search, so bit 2 is left out.
           [uc.MediaPlayerOptions.StableIdSupport]: uc.StableIdSupport.BrowseAlwaysStableIds
@@ -257,6 +259,8 @@ export default class EntityRegistrar {
       try {
         return await browseUnguarded(options);
       } catch (err) {
+        // Part of a NET menu sequence that was stopped: for navigate() to handle.
+        if (err instanceof NavigationStopped) throw err;
         log.error("%s [%s] browse failed: %s", logSource, avrEntry, err);
         return uc.StatusCodes.ServerError;
       }
@@ -265,8 +269,9 @@ export default class EntityRegistrar {
       // A title-path id the list the AVR shows cannot serve (a saved id, used while the AVR shows another list or
       // service): navigate there first.
       const target = pathTargetOf(options.media_id);
-      if (target && (options.paging?.offset ?? 0) === 0 && !isNavigating(avrEntry)) {
-        const navigation = createPathNavigationContext(avrEntry, mediaPlayerEntity.browse!, this.avrStateApi, this.avrContexts);
+      const netMenu = this.avrContexts.forEntity(avrEntry)?.netMenu;
+      if (target && netMenu && (options.paging?.offset ?? 0) === 0 && !netMenu.isNavigating()) {
+        const navigation = createPathNavigationContext(avrEntry, mediaPlayerEntity.browse!, this.avrStateApi, netMenu, this.avrContexts);
         if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
       }
       for (const handler of this.browseHandlers) {
@@ -428,7 +433,12 @@ export default class EntityRegistrar {
 
   // Remote entity — optional (createRemoteEntity config)
   createRemoteEntity(avrEntry: string, cmdHandler?: CmdHandlerFn): uc.Remote {
-    return buildRemoteEntity(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler, this.getReportedRemoteInputNames(avrEntry));
+    return buildRemoteEntity(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler, this.getReportedRemoteInputNames(avrEntry), this.getLearnedSimpleCommands(avrEntry));
+  }
+
+  // Simple commands for the names learned from the AVR, offered by the media player and the remote entity.
+  getLearnedSimpleCommands(avrEntry: string): string[] {
+    return learnedSimpleCommandsOf(this.configStore, avrEntry);
   }
 
   private getReportedRemoteInputNames(avrEntry: string): string[] | undefined {

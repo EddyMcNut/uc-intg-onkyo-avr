@@ -340,6 +340,14 @@ export default class Driver {
     this.avrInfoApplier.apply(entityId);
   }
 
+  // All zones of an AVR share the learned listening modes, so each gets the simple command for a new one.
+  private handleListeningModeLearned(entityId: string): void {
+    const physicalAVR = physicalAvrIdFromEntityId(entityId);
+    for (const avrConfig of this.config.avrs ?? []) {
+      if (buildPhysicalAvrId(avrConfig.model, avrConfig.ip) === physicalAVR) this.entityPublisher.publishLearnedCommands(avrConfig);
+    }
+  }
+
   // Grey out (or restore) every entity of an AVR's configured zones when its TCP connection drops (or comes back).
   private handleAvrAvailability(physicalAVR: string, available: boolean): void {
     const zoneEntityIds = (this.config.avrs ?? [])
@@ -467,7 +475,8 @@ export default class Driver {
           this.mediaBrowser,
           this.configStore,
           this.driverVersion,
-          this.handleAvrInfo.bind(this)
+          this.handleAvrInfo.bind(this),
+          this.handleListeningModeLearned.bind(this)
         );
       },
       (avrSpecificConfig, eiscp, commandReceiver) =>

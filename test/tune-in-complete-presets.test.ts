@@ -33,7 +33,7 @@ function setup({ mode = "modern", style = "mypresets-alphabetical", presets = 16
     context.netHeaderCount++;
     testMediaBrowserServices.setTuneInBrowseContext(entityId, title);
   };
-  vi.spyOn(driver, "raw").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
     sent.push({ command, t: Date.now() - start });
     if (command === "NTCSELECT") {
       menu = "root";
@@ -50,9 +50,8 @@ function setup({ mode = "modern", style = "mypresets-alphabetical", presets = 16
       setTimeout(() => testMediaBrowserServices.ingestTuneInXmlEntries(entityId, `<items offset="${offset}" totalitems="${presets}">${items.join("")}</items>`), replyDelay);
     }
   });
-  const preloader = new TuneInPreloader(driver, () => "TX-RZ50 192.0.2.103", testAvrContexts, testMediaBrowserServices);
-  const receiver = { whileTuneInPreloadStopped: preloader.whileStopped.bind(preloader), maybeUpdateImage: vi.fn() };
-  const handler = new PlayMediaCommandHandler(driver, avrStateManager, receiver as never, testAvrContexts, testMediaBrowserServices);
+  const preloader = new TuneInPreloader(driver, testAvrContexts, testMediaBrowserServices);
+  const handler = new PlayMediaCommandHandler(driver, avrStateManager, testAvrContexts, testMediaBrowserServices);
   const playPreset = (index: number) =>
     handler.handle({ entityId, mediaId: `tunein:preset:${index}`, mediaType: "radio", networkNavigationMode: mode, netMenuDelay: MENU_DELAY, setZonePrefix: (cmd) => cmd });
   const browser = testMediaBrowser(avrStateManager);

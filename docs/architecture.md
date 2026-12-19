@@ -202,6 +202,8 @@ The command result means that the command was accepted or queued. The authoritat
 - `AvrStateManager` — per-zone state and entity-state projection.
 - `EiscpCommandWorkflow` — TuneIn and network-service multi-command workflows.
 - `PlayMediaCommandHandler` — media-service playback decisions.
+- `NetMenuControl` (`netMenuControl.ts`, one per AVR in its `AvrContext`) — who may walk the NET menu, which all zones share: one sequence at a time. An action of the user (preset, service, media item, Back) stops the running one; loading the TuneIn presets in the background only starts when nothing runs. `EiscpDriver.raw()` refuses commands of a stopped sequence. New code that navigates the menu in several steps runs inside `navigate()`.
+- `learnedSimpleCommands.ts` — simple commands for the names learned from the AVR, on top of the fixed ones in `simpleCommands.ts`. Input commands are stored per AVR in the config (`inputCommands`) so an earlier name keeps working after a rename; listening mode commands follow from the learned modes in `listeningModes`. `EntityPublisher.publishLearnedCommands()` adds new ones to the media player and remote entity, `EiscpDriver.learnedSimpleCommand()` sends them.
 - `BluetoothTxControl` (`bluetoothTransmitter.ts`, one per AVR in its `AvrContext`) — the Bluetooth transmitter setting (setup command `sBTC`): one change at a time, confirmed by asking the AVR right after the change (queue threshold) and then every second (at most 4 checks), since the AVR reports no change by itself; used by its select entity and its simple commands.
 - `NumberEntityHandler` — the optional number entities (tone, vocal, temporary center and subwoofer level): `NUMBER_SETTINGS` in `numberEntities.ts` holds each one's range, step and eISCP encoding; reports reach them through `CommandReceiver`, next to the sensors of the same values.
 
@@ -209,7 +211,8 @@ The command result means that the command was accepted or queued. The authoritat
 
 - `eiscp-packet.ts` — eISCP frame encoding and extraction.
 - `eiscp-command-parser.ts` — raw command parsing and state mapping.
-- `eiscp-mappings.ts` / `eiscp-commands.ts` — command and value definitions.
+- `eiscp-commands.ts` — the command and value definitions: the only place to add or correct a code.
+- `eiscp-mappings.ts` — the same definitions by name, for sending: built from `eiscp-commands.ts` at startup, plus the few names and number ranges that table cannot express.
 - `zoneMappings.ts` — zone-specific command prefixes.
 - `audioFormatClassifier.ts`, `menuEntryParser.ts`, `eiscp-multi-zone.ts` — isolated parsing and transformation helpers.
 - `volumeConversion.ts` — slider position ↔ AVR display value ↔ ISCP volume, and the volume sensor's dB display.

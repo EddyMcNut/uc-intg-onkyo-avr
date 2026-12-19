@@ -1,7 +1,5 @@
 import { eiscpCommands } from "./eiscp-commands.js";
 import log from "./loggers.js";
-import type { EiscpDriver } from "./eiscp.js";
-import type { ICommandReceiver } from "./types.js";
 
 const logSource = "simpleCommands:";
 
@@ -139,11 +137,4 @@ export const ALL_SIMPLE_COMMANDS = Object.keys(SIMPLE_COMMANDS_MAP);
 
 export function logGeneratedCount(): void {
   log.info("%s generated %d simple commands", logSource, ALL_SIMPLE_COMMANDS.length);
-}
-
-// Send a simple command; one that plays a TuneIn preset ("tunein-preset 5") keeps the preload out of the AVR's menu.
-export async function sendSimpleCommand(eiscp: EiscpDriver, commandReceiver: ICommandReceiver | undefined, entityId: string, commandStr: string, zonePrefixed: string): Promise<void> {
-  const send = () => eiscp.command(zonePrefixed);
-  if (commandReceiver && commandStr.startsWith("tunein-preset ")) await commandReceiver.whileTuneInPreloadStopped(entityId, send);
-  else await send();
 }

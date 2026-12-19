@@ -618,7 +618,7 @@ export const eiscpCommands = {
         "03": { name: "720p", description: "sets 720p" },
         "04": { name: "1080i", description: "sets 1080i" },
         "05": { name: "1080p", description: "sets 1080p(HDMI Output Only)" },
-        "07": { name: ["1080p", "24fs"], description: "sets 1080p/24fs(HDMI Output Only)" },
+        "07": { name: ["1080p-24fs", "24fs"], description: "sets 1080p/24fs(HDMI Output Only)" },
         "08": { name: "4k-upcaling", description: "sets 4K Upcaling(HDMI Output Only)" },
         "06": { name: "source", description: "sets Source" },
         UP: { name: "up", description: "sets Monitor Out Resolution Wrap-Around Up" },
@@ -644,7 +644,7 @@ export const eiscpCommands = {
         "01": { name: "4-3", description: "sets 4:3" },
         "02": { name: "full", description: "sets Full" },
         "03": { name: "zoom", description: "sets Zoom" },
-        "04": { name: "zoom", description: "sets Wide Zoom" },
+        "04": { name: "wide-zoom", description: "sets Wide Zoom" },
         "05": { name: "smart-zoom", description: "sets Smart Zoom" },
         UP: { name: "up", description: "sets Video Zoom Mode Wrap-Around Up" },
         QSTN: { name: "query", description: "gets Video Zoom Mode" }
@@ -683,7 +683,7 @@ export const eiscpCommands = {
         "44": { name: "thx-music", description: "sets THX Music" },
         "50": { name: ["thx-u2", "s-cinema", "cinema2"], description: "sets THX U2/S2/I/S Cinema/Cinema2" },
         "51": { name: ["thx-musicmode", "s-music"], description: "sets THX MusicMode, S Music" },
-        "52": { name: ["thx-games", "thx-u2", "s2", "i", "s-games"], description: "sets THX Games Mode,THX U2/S2/I/S Games" },
+        "52": { name: ["thx-games", "s2", "i", "s-games"], description: "sets THX Games Mode,THX U2/S2/I/S Games" },
         "80": { name: ["Dolby-PLIIx-Movie", "pliix-movie", "dolby-surround"], description: "sets PLII/PLIIx Movie" },
         "81": { name: ["Dolby-PLIIx-Music", "pliix-music"], description: "sets PLII/PLIIx Music" },
         "82": { name: ["neo-6-cinema", "neo-x-cinema", "dts-neural:x"], description: "sets Neo:6 Cinema/Neo:X Cinema" },
@@ -1817,7 +1817,7 @@ export const eiscpCommands = {
         FF: { name: "ff", description: "FF >>" },
         REW: { name: "rew", description: "REW <<" },
         "OP/CL": { name: "op-cl", description: "OPEN/CLOSE" },
-        "+10": { name: "10", description: "+10" },
+        "+10": { name: "plus-10", description: "+10" },
         "D.SKIP": { name: "d-skip", description: "DISC +" },
         "DISC.F": { name: "disc-f", description: "DISC +" },
         "DISC.R": { name: "disc-r", description: "DISC -" },
@@ -2301,7 +2301,7 @@ export const eiscpCommands = {
       }
     },
     UDS: {
-      name: "dab-sation-name",
+      name: "dab-station-name",
       description: "DAB Sation Name (Universal Port Dock Only)",
       values: {
         nnnnnnnnn: { description: "Sation Name (9 letters)" },

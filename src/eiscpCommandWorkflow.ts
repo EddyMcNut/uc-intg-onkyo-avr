@@ -2,6 +2,7 @@ import { buildPhysicalAvrId } from "./configConstants.js";
 import type { AvrContext, AvrContextRegistry } from "./avrContext.js";
 import { delay, toHex, waitUntil } from "./utils.js";
 import type { EiscpConfig } from "./eiscpTypes.js";
+import type { NetMenuControl } from "./netMenuControl.js";
 import { getZonePrefix } from "./zoneMappings.js";
 import log from "./loggers.js";
 
@@ -29,6 +30,7 @@ export interface WorkflowMetadata {
 export interface EiscpCommandWorkflowDependencies {
   getConfig: () => Readonly<EiscpConfig>;
   raw: (command: string) => Promise<void>;
+  netMenu: () => NetMenuControl;
   publishMetadata: (metadata: WorkflowMetadata, command: string) => void;
   avrContexts: AvrContextRegistry;
   // Whether the media browser shows My Presets (for at least one zone) instead of TuneIn's full menu.
@@ -54,20 +56,36 @@ export class EiscpCommandWorkflow {
 
   async send(command: string, zone: string): Promise<void> {
     if (isTuneInPresetCommand(command)) {
-      return this.sendTuneInPreset(command);
+      const play = () => this.sendTuneInPreset(command);
+      const presets = this.avrContext()?.tuneInPresets;
+      await this.dependencies.netMenu().navigate("TuneIn preset", () => (presets ? presets.whileCollecting(play) : play()));
+      return;
     }
 
     const nssCode = extractNetworkServiceCode(command);
     if (nssCode) {
-      return this.sendNetworkService(nssCode, zone);
+      return this.selectService(zone, () => this.sendNetworkService(nssCode, zone));
     }
 
     const nsvMatch = command.match(/^NSV([0-9A-Fa-f]{2})0$/);
     if (nsvMatch) {
-      return this.sendNetworkServiceById(nsvMatch[1], zone);
+      return this.selectService(zone, () => this.sendNetworkServiceById(nsvMatch[1], zone));
     }
 
     return;
+  }
+
+  // Select a network service, then ask for the input. The menu is free again before that question: the AVR reports the
+  // service meanwhile, which is when the TuneIn presets are loaded.
+  private async selectService(zone: string, select: () => Promise<void>): Promise<void> {
+    const netMenu = this.dependencies.netMenu();
+    const selected = await netMenu.navigate("service selection", async () => {
+      await select();
+      return true;
+    });
+    if (!selected) return;
+    await delay(this.dependencies.getConfig().netMenuDelay ?? 2500);
+    await this.dependencies.raw(`${getZonePrefix("SLI", zone)}QSTN`);
   }
 
   private async sendTuneInPreset(command: string): Promise<void> {
@@ -117,7 +135,6 @@ export class EiscpCommandWorkflow {
     const config = this.dependencies.getConfig();
     const menuDelay = config.netMenuDelay ?? 2500;
     const zonePrefix = getZonePrefix("SLI", zone);
-    const queryCommand = `${zonePrefix}QSTN`;
     const directService =
       config.model && config.host ? this.dependencies.avrContexts.get(buildPhysicalAvrId(config.model, config.host)).avrInfo.findNetServiceByName(NSS_SERVICE_NAMES[code] ?? []) : undefined;
 
@@ -128,17 +145,13 @@ export class EiscpCommandWorkflow {
     const legacyTuneIn = code === "NSS01" && config.networkNavigationMode === "legacy";
     if (directService && !legacyTuneIn) {
       await this.dependencies.raw(`NSV${directService.id.toUpperCase()}0`);
-      await delay(menuDelay);
-      await this.dependencies.raw(queryCommand);
       return;
     }
 
-    if (legacyTuneIn) log.info("eiscpCommandWorkflow: legacy TuneIn selection: %s2B -> NTCTOP -> NLSI00001 -> %s", zonePrefix, queryCommand);
+    if (legacyTuneIn) log.info("eiscpCommandWorkflow: legacy TuneIn selection: %s2B -> NTCTOP -> NLSI00001", zonePrefix);
     await this.dependencies.raw("NTCTOP");
     await delay(menuDelay);
     await this.dependencies.raw(`NLSI${String(code.slice(-2)).padStart(5, "0")}`);
-    await delay(menuDelay);
-    await this.dependencies.raw(queryCommand);
   }
 
   private async sendNetworkServiceById(serviceId: string, zone: string): Promise<void> {
@@ -148,7 +161,5 @@ export class EiscpCommandWorkflow {
     await this.dependencies.raw(`${zonePrefix}2B`);
     await delay(menuDelay);
     await this.dependencies.raw(`NSV${serviceId.toUpperCase()}0`);
-    await delay(menuDelay);
-    await this.dependencies.raw(`${zonePrefix}QSTN`);
   }
 }

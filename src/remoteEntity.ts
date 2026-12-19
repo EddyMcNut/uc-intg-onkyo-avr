@@ -43,9 +43,9 @@ export const REMOTE_ONLY_COMMANDS = ["VOCAL_UP", "VOCAL_DOWN"] as const;
 
 // Remote entity — optional (createRemoteEntity config). Exposes the UC-named navigation, volume and playback commands
 // plus the generated simple commands, mapped to physical buttons and UI pages.
-export function createRemoteEntity(avrEntry: string, displayBaseName: string, cmdHandler?: CmdHandlerFn, reportedInputNames?: string[]): uc.Remote {
+export function createRemoteEntity(avrEntry: string, displayBaseName: string, cmdHandler?: CmdHandlerFn, reportedInputNames?: string[], learnedCommands: string[] = []): uc.Remote {
   const reportedInputCommands = reportedInputNames?.map((name) => `${REPORTED_INPUT_COMMAND_PREFIX}${encodeURIComponent(name)}`) ?? [];
-  const simpleCommands = [...new Set([...Object.keys(UC_REMOTE_COMMANDS), ...REMOTE_ONLY_COMMANDS, ...ALL_SIMPLE_COMMANDS, ...reportedInputCommands])];
+  const simpleCommands = [...new Set([...Object.keys(UC_REMOTE_COMMANDS), ...REMOTE_ONLY_COMMANDS, ...ALL_SIMPLE_COMMANDS, ...learnedCommands, ...reportedInputCommands])];
   const remoteEntity = new uc.Remote(
     `${avrEntry}${REMOTE_SUFFIX}`,
     { en: `${displayBaseName} Remote` },

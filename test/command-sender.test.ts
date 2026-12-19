@@ -7,6 +7,7 @@ import * as uc from "@unfoldedcircle/integration-api";
 type MockEiscp = {
   connected: boolean;
   eiscpConfig: { sendDelay: number };
+  learnedSimpleCommand?: (id: string, zone: string) => Promise<boolean>;
   commands: string[];
   raws: string[];
   command: (cmd: string) => Promise<void>;
@@ -20,6 +21,7 @@ type MockEiscp = {
 function makeMockEiscp(connected = true): MockEiscp {
   return {
     connected,
+    learnedSimpleCommand: async (id) => id === "INPUT_STRM_BOX",
     eiscpConfig: { sendDelay: 1 },
     commands: [],
     raws: [],
@@ -264,6 +266,9 @@ it("CommandSender handles known simple commands via handleSimpleCommand fallthro
   expect(await sender.sharedCmdHandler(mainEntity, "INPUT_TUNEIN")).toBe(uc.StatusCodes.Ok);
   expect(mockEiscp.commands.includes("input-selector tunein")).toBe(true);
 
+  // A command learned from the AVR
+  expect(await sender.sharedCmdHandler(mainEntity, "INPUT_STRM_BOX")).toBe(uc.StatusCodes.Ok);
+
   // Unknown simple command returns NotImplemented
   expect(await sender.sharedCmdHandler(mainEntity, "INPUT_NONEXISTENT")).toBe(uc.StatusCodes.NotImplemented);
 });
@@ -277,6 +282,7 @@ it("CommandSender covers connection-failure, queueThreshold-fallback, main-zone 
     // Eiscp that fails to connect (connect does not set connected, waitForConnect throws)
     const failEiscp: MockEiscp = {
       connected: false,
+      learnedSimpleCommand: async () => false,
       eiscpConfig: { sendDelay: 50 },
       commands: [],
       raws: [],
@@ -323,6 +329,7 @@ it("CommandSender routes main-zone VolumeUp/Down and Volume with fallback settin
   const { CommandSender } = commandSenderModule as { CommandSender: new (...deps: any[]) => any };
 
   const eiscp: MockEiscp = {
+    learnedSimpleCommand: async (id) => id === "INPUT_STRM_BOX",
     connected: true,
     eiscpConfig: { sendDelay: 1 },
     commands: [],
@@ -382,6 +389,7 @@ it("CommandSender covers SelectSource edge branches", async () => {
   const { CommandSender } = commandSenderModule as { CommandSender: new (...deps: any[]) => any };
 
   const eiscp: MockEiscp = {
+    learnedSimpleCommand: async (id) => id === "INPUT_STRM_BOX",
     connected: true,
     eiscpConfig: { sendDelay: 1 },
     commands: [],

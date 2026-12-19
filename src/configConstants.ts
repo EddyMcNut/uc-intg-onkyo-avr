@@ -49,6 +49,24 @@ export function normalizeInputSourceSettings(raw: unknown): InputSourceSettings 
   return result;
 }
 
+// Simple command -> the input it selects, for the names the AVR reported now and before (see learnedSimpleCommands.ts).
+export type InputCommands = Record<string, { id: string; name: string; network?: boolean }>;
+
+export function normalizeInputCommands(raw: unknown): InputCommands {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: InputCommands = {};
+  for (const [commandId, rawEntry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^INPUT_[A-Z0-9_]+$/.test(commandId) || !rawEntry || typeof rawEntry !== "object") continue;
+    const entry = rawEntry as Record<string, unknown>;
+    const id = String(entry.id ?? "").toUpperCase();
+    const name = String(entry.name ?? "").trim();
+    const network = entry.network === true;
+    if (!name || name.length > MAX_LENGTHS.USER_COMMAND || !(network ? /^[0-9A-Z]+$/ : /^[0-9A-F]{2}$/).test(id)) continue;
+    result[commandId] = { id, name, ...(network ? { network } : {}) };
+  }
+  return result;
+}
+
 // One listening mode name/code learned from an AVR response.
 export type LearnedListeningMode = {
   code: string;
@@ -326,6 +344,7 @@ export interface AvrConfig extends StoredEntityOptions {
   // undefined = all options, non-empty = exact options, null = don't create entity. Empty input is normalized to "all".
   listeningModes?: Record<string, ListeningModeEntry>;
   idInputSources?: InputSourceSettings;
+  inputCommands?: InputCommands;
 }
 
 export interface IntegrationConfig {
@@ -370,6 +389,7 @@ export interface NormalizedAvrConfig extends EntityOptionValues {
   networkNavigationMode: NetworkNavigationMode;
   listeningModes: Record<string, ListeningModeEntry>;
   idInputSources: InputSourceSettings;
+  inputCommands: InputCommands;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -456,6 +476,7 @@ export function normalizeAvrConfig(raw: AvrConfig): NormalizedAvrConfig {
     networkNavigationMode: parseNetworkNavigationMode(raw.networkNavigationMode),
     listeningModes:
       raw.listeningModes && typeof raw.listeningModes === "object" && !Array.isArray(raw.listeningModes) ? { ...(raw.listeningModes as Record<string, { name: string; setting: string }>) } : {},
-    idInputSources: normalizeInputSourceSettings(raw.idInputSources)
+    idInputSources: normalizeInputSourceSettings(raw.idInputSources),
+    inputCommands: normalizeInputCommands(raw.inputCommands)
   };
 }

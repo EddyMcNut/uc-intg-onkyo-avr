@@ -7,7 +7,7 @@ import { buildPhysicalAvrId } from "./configConstants.js";
 import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
 import { delay, toHex } from "./utils.js";
 import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
-import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES, sendSimpleCommand } from "./simpleCommands.js";
+import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { REPORTED_INPUT_COMMAND_PREFIX, UC_REMOTE_COMMANDS } from "./remoteEntity.js";
 import { findAvrSourceId } from "./avrSourceCatalog.js";
@@ -263,7 +263,7 @@ export class remoteEntityCommandHandler {
       case "VOCAL_DOWN":
         return this.adjustVocal(eiscp, entity, avrEntry, -1);
       default:
-        return this.handleSimpleCommand(entity, eiscp, commandReceiver, avrEntry, zone, cmdId);
+        return this.handleSimpleCommand(entity, eiscp, avrEntry, zone, cmdId);
     }
   }
 
@@ -317,9 +317,10 @@ export class remoteEntityCommandHandler {
     return uc.StatusCodes.Ok;
   }
 
-  private async handleSimpleCommand(entity: uc.Entity, eiscp: EiscpDriver, commandReceiver: ICommandReceiver | undefined, avrEntry: string, zone: string, cmdId: string): Promise<uc.StatusCodes> {
+  private async handleSimpleCommand(entity: uc.Entity, eiscp: EiscpDriver, avrEntry: string, zone: string, cmdId: string): Promise<uc.StatusCodes> {
     const commandStr = SIMPLE_COMMANDS_MAP[cmdId];
     if (!commandStr) {
+      if (await eiscp.learnedSimpleCommand(cmdId, zone)) return uc.StatusCodes.Ok;
       log.warn("%s [%s] Unknown command: %s", logSource, entity.id, cmdId);
       return uc.StatusCodes.NotImplemented;
     }
@@ -328,7 +329,7 @@ export class remoteEntityCommandHandler {
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s [%s] executing simple command '%s' → %s", logSource, entity.id, cmdId, zonePrefixed);
-    await sendSimpleCommand(eiscp, commandReceiver, avrEntry, commandStr, zonePrefixed);
+    await eiscp.command(zonePrefixed);
     return uc.StatusCodes.Ok;
   }
 

@@ -22,12 +22,12 @@ function setup(mode: "modern" | "legacy") {
     avrStateManager
   );
   const commands: string[] = [];
-  vi.spyOn(driver, "raw").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
     commands.push(command);
   });
-  const preloader = new TuneInPreloader(driver, () => "TX-RZ50 192.0.2.103", testAvrContexts, testMediaBrowserServices);
-  const receiver = { whileTuneInPreloadStopped: preloader.whileStopped.bind(preloader), maybeUpdateImage: vi.fn() };
-  const handler = new PlayMediaCommandHandler(driver, avrStateManager, receiver as never, testAvrContexts, testMediaBrowserServices);
+  const preloader = new TuneInPreloader(driver, testAvrContexts, testMediaBrowserServices);
+  const receiver = { maybeUpdateImage: vi.fn() };
+  const handler = new PlayMediaCommandHandler(driver, avrStateManager, testAvrContexts, testMediaBrowserServices);
   const playPreset = (index: number) =>
     handler.handle({ entityId, mediaId: `tunein:preset:${index}`, mediaType: "radio", networkNavigationMode: mode, netMenuDelay: MENU_DELAY, setZonePrefix: (cmd) => cmd });
   // The same preset as a simple command, of the media player and of the remote entity.
@@ -143,7 +143,8 @@ describe("playing a TuneIn preset while the presets are being preloaded", () => 
 
   it("allows a preload again when playing the preset failed", async () => {
     const { preloader, commands } = setup("modern");
-    await expect(preloader.whileStopped(entityId, () => Promise.reject(new Error("not connected")))).rejects.toThrow("not connected");
+    const { netMenu } = testAvrContexts.forEntity(entityId)!;
+    await expect(netMenu.navigate("preset", () => Promise.reject(new Error("not connected")))).rejects.toThrow("not connected");
 
     const preload = preloader.preloadTuneInPresets(entityId);
     await vi.runAllTimersAsync();

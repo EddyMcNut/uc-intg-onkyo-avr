@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { eiscpCommands } from "../src/eiscp-commands.js";
 import { resolveIscpCommand } from "../src/iscpCommandResolver.js";
 import { encodeSignedLevel } from "../src/numberEntities.js";
 import { avrStateManager } from "./helpers/avrState.js";
@@ -52,5 +53,32 @@ describe("simpleCommands", () => {
     expect(sent("0DB")).toBe(`${code}000`);
     expect(sent("PLUS_3DB")).toBe(`${code}+06`);
     expect(sent("UP")).toBe(`${code}UP`);
+  });
+
+  // Commands are generated from one table and sent with another. A value missing from the second is sent as plain text
+  // ("HDOboth-main"), which the AVR ignores.
+  it("sends every command as a code from the table it was generated from", async () => {
+    const { SIMPLE_COMMANDS_MAP } = await import("../src/simpleCommands.js");
+    const tables = Object.entries(eiscpCommands.commands as Record<string, { name: string; values: Record<string, { name?: string | string[] }> }>);
+    const context = { config: {}, stateReader: avrStateManager, avrContexts: testAvrContexts, configSource: testConfigStore };
+    const wrong: string[] = [];
+    for (const [id, commandString] of Object.entries(SIMPLE_COMMANDS_MAP)) {
+      const separator = commandString.indexOf(" ");
+      const command = commandString.slice(0, separator);
+      const value = commandString.slice(separator + 1);
+      // EiscpDriver splits these into one command per zone.
+      if (command.startsWith("multi-zone-")) continue;
+      const [prefix, table] = tables.find(([, candidate]) => candidate.name === command)!;
+      const codes = Object.entries(table.values)
+        .filter(([, entry]) => [entry.name ?? []].flat().includes(value))
+        .map(([code]) => prefix + code);
+      // A number from a range ("preset 12") is sent in hexadecimal.
+      if (codes.length === 0 && /^\d+$/.test(value)) codes.push(prefix + Number(value).toString(16).toUpperCase().padStart(2, "0"));
+      const sent = resolveIscpCommand(command, value, "main", context);
+      // These inputs open directly as a network service.
+      if (["INPUT_TIDAL", "INPUT_DEEZER", "INPUT_MUSIC_SERVER"].includes(id) && /^NSV[0-9A-F]{2}0$/.test(sent)) continue;
+      if (!codes.includes(sent)) wrong.push(`${id}: ${sent}, expected ${codes.join(" or ")}`);
+    }
+    expect(wrong).toEqual([]);
   });
 });

@@ -44,7 +44,7 @@ export class ZoneAgnosticUpdateProcessor {
     private readonly configSource: ConfigSource
   ) {
     this.config = config;
-    this.tuneInPreloader = new TuneInPreloader(eiscpInstance, (entityId) => this.mediaStateStore.getPhysicalAvrId(entityId), this.avrContexts, this.mediaServices);
+    this.tuneInPreloader = new TuneInPreloader(eiscpInstance, this.avrContexts, this.mediaServices);
     this.mediaRenderer = new ZoneMediaRenderer(driver, config, this.mediaStateStore, this.state);
     this.serviceAdapters = [
       new TuneInZoneAgnosticAdapter({
@@ -170,11 +170,6 @@ export class ZoneAgnosticUpdateProcessor {
 
   private async preloadTuneInPresets(entityId: string): Promise<void> {
     await this.tuneInPreloader.preloadTuneInPresets(entityId);
-  }
-
-  // See TuneInPreloader.whileStopped.
-  whileTuneInPreloadStopped<T>(entityId: string, play: (wasPreloading: boolean) => Promise<T>): Promise<T> {
-    return this.tuneInPreloader.whileStopped(entityId, play);
   }
 
   // Drop stale TuneIn "now playing" marks for the entity's AVR (e.g. when it goes to standby), so a later

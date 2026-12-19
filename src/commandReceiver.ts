@@ -74,7 +74,9 @@ export class CommandReceiver {
     mediaBrowser: MediaBrowser,
     private readonly configStore: Pick<ConfigStore, "get" | "save">,
     driverVersion: string = "unknown",
-    onAvrInfo?: (entityId: string) => void
+    onAvrInfo?: (entityId: string) => void,
+    // The AVR reported a listening mode name that was not known yet.
+    private readonly onListeningModeLearned?: (entityId: string) => void
   ) {
     this.driver = driver;
     this.config = config;
@@ -146,10 +148,6 @@ export class CommandReceiver {
     this.zoneAgnosticProcessor.updateConfig(config);
   }
 
-  public whileTuneInPreloadStopped<T>(entityId: string, play: (wasPreloading: boolean) => Promise<T>): Promise<T> {
-    return this.zoneAgnosticProcessor.whileTuneInPreloadStopped(entityId, play);
-  }
-
   private learnListeningModeFromIfa(entityId: string, argument: Record<string, string> | undefined): void {
     if (!argument?.listeningMode || !argument.inputSource || !argument.audioInputValue) return;
     const rawAudio = argument.audioInputValue.trim().toLowerCase();
@@ -163,6 +161,7 @@ export class CommandReceiver {
     const changed = learnListeningMode(this.configStore, entityId, { code, name: argument.listeningMode, source, audioFormat, inputChannels: argument.inputChannels });
     if (changed) {
       log.info("%s [%s] learned listening mode %s = %s for source %s / format %s", logSource, entityId, code, argument.listeningMode, source, audioFormat);
+      this.onListeningModeLearned?.(entityId);
     }
   }
 

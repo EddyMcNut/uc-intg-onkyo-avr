@@ -9,6 +9,7 @@ import { createMenuBrowseState, type MenuBrowseOption, type MenuBrowseState } fr
 import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { NetPathTracker } from "./netPathTracker.js";
 import { BluetoothTxControl } from "./bluetoothTransmitter.js";
+import { NetMenuControl } from "./netMenuControl.js";
 
 export class AvrContext {
   readonly tunerPresets = new TunerPresetStore();
@@ -26,6 +27,8 @@ export class AvrContext {
   netHeaderCount = 0;
   // Where in each service's menu the AVR is, for the title-path media ids (titlePathIds.ts).
   readonly netPaths = new NetPathTracker();
+  // Who may walk the NET menu, one sequence at a time (see netMenuControl.ts).
+  readonly netMenu = new NetMenuControl();
   // Changes of the Bluetooth transmitter setting, one at a time (see bluetoothTransmitter.ts).
   readonly bluetoothTx = new BluetoothTxControl();
   // Zone entity ids with a listening mode selection the AVR has not answered yet (see listeningModeSelection.ts).

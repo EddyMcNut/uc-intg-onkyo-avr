@@ -5,6 +5,7 @@ import * as uc from "@unfoldedcircle/integration-api";
 vi.mock("../src/loggers.js", () => ({ default: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 vi.mock("../src/utils.js", async (importOriginal) => ({ ...(await importOriginal<object>()), delay: () => Promise.resolve() }));
 
+const { NetMenuControl } = await import("../src/netMenuControl.js");
 const { navigateToPathParent, needsNavigation, pathTargetOf } = await import("../src/titlePathNavigator.js");
 const { buildPathMediaId } = await import("../src/titlePathIds.js");
 
@@ -54,6 +55,7 @@ function fakeTidal(active = true) {
   const ctx = {
     entityId: "TX-RZ50 10.0.0.81 main",
     browse,
+    netMenu: new NetMenuControl(),
     trackedPath: () => state.path,
     isServiceActive: () => state.active,
     prepareService: vi.fn(),
@@ -100,5 +102,13 @@ describe("titlePathNavigator", () => {
     expect(await navigateToPathParent(ctx, pathTargetOf("tidal:path:Playlists/Gone/Rock Party Hits")!)).toBe(false);
     expect(state.opened).toEqual(["(Main Menu)", "Playlists"]);
     expect(await navigateToPathParent(ctx, pathTargetOf("tidal:path:Playlists/Party/Gone")!)).toBe(false);
+  });
+
+  it("stops when the user chooses something else meanwhile", async () => {
+    const { ctx, state } = fakeTidal();
+    const opening = navigateToPathParent(ctx, pathTargetOf("tidal:path:Playlists/Party/Rock Party Hits")!);
+    await ctx.netMenu.navigate("preset", async () => {});
+    expect(await opening).toBe(false);
+    expect(state.opened).not.toContain("Party");
   });
 });

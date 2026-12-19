@@ -315,10 +315,3 @@ describe("updateConfig", () => {
     expect(() => receiver.updateConfig(newConfig)).not.toThrow();
   });
 });
-
-describe("whileTuneInPreloadStopped", () => {
-  it("runs the callback and tells it that no preload was running for an unknown entity", async () => {
-    const { receiver } = await makeReceiver();
-    await expect(receiver.whileTuneInPreloadStopped("nonexistent", async (wasPreloading: boolean) => wasPreloading)).resolves.toBe(false);
-  });
-});

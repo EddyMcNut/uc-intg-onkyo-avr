@@ -8,7 +8,7 @@
 // modern and legacy); this module sends no AVR commands of its own.
 import * as uc from "@unfoldedcircle/integration-api";
 import log from "./loggers.js";
-import { delay } from "./utils.js";
+import type { NetMenuControl } from "./netMenuControl.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import type { AvrStateApi } from "./types.js";
 import { BROWSE_SERVICE_IDS, isBrowseServiceActive, MUSIC_SERVER_SERVICE_ID, TIDAL_SERVICE_ID, DEEZER_SERVICE_ID, TUNEIN_SERVICE_ID, type BrowseServiceId } from "./browseServiceContract.js";
@@ -51,6 +51,7 @@ export function pathTargetOf(mediaId: string | undefined): PathTarget | undefine
 export type PathNavigationContext = {
   entityId: string;
   browse: BrowseFn;
+  netMenu: NetMenuControl;
   // Where the AVR is in the service's menu (undefined = not known).
   trackedPath: (service: BrowseServiceId) => readonly PathSegment[] | undefined;
   isServiceActive: (service: BrowseServiceId) => boolean;
@@ -67,12 +68,14 @@ export function createPathNavigationContext(
   entityId: string,
   browse: BrowseFn,
   avrStateApi: AvrStateApi,
+  netMenu: NetMenuControl,
   avrContexts: AvrContextRegistry,
   selectNetInput?: () => Promise<void>
 ): PathNavigationContext {
   return {
     entityId,
     browse,
+    netMenu,
     trackedPath: (service) => avrContexts.forEntity(entityId)?.netPaths.path(service),
     isServiceActive: (service) => isBrowseServiceActive(avrStateApi.getSource(entityId), avrStateApi.getSubSource(entityId), service),
     prepareService: (service) => avrStateApi.setSubSource(entityId, service),
@@ -89,35 +92,27 @@ export function needsNavigation(ctx: PathNavigationContext, target: PathTarget):
   return !samePath(target.segments, tracked) && !samePath(target.segments.slice(0, -1), tracked);
 }
 
-// Entities navigating now: their own browse calls must not start another navigation.
-const navigating = new Set<string>();
-
-export function isNavigating(entityId: string): boolean {
-  return navigating.has(entityId);
+// Navigate so that the AVR shows the list the id's item is in, with that item loaded. True when it does; false also when
+// another action stopped it.
+export async function navigateToPathParent(ctx: PathNavigationContext, target: PathTarget): Promise<boolean> {
+  return (await ctx.netMenu.navigate("saved media item", () => openPathParent(ctx, target))) ?? false;
 }
 
-// Navigate so that the AVR shows the list the id's item is in, with that item loaded. True when it does.
-export async function navigateToPathParent(ctx: PathNavigationContext, target: PathTarget): Promise<boolean> {
-  if (navigating.has(ctx.entityId)) return false;
-  navigating.add(ctx.entityId);
+async function openPathParent(ctx: PathNavigationContext, target: PathTarget): Promise<boolean> {
   const started = Date.now();
   const deadline = started + NAVIGATION_TIMEOUT_MS;
   const parent = target.segments.slice(0, -1);
   const leaf = target.segments[target.segments.length - 1];
   const label = target.segments.map((s) => s.title).join("/");
-  try {
-    log.info("%s [%s] navigating to '%s' (%s) by title", logSource, ctx.entityId, label, target.service);
-    if (!(await openList(ctx, target.service, parent, deadline))) return false;
-    const item = await findInList(ctx, target.service, listIdOf(ctx, target.service, parent), parent, leaf, deadline);
-    if (!item) {
-      log.warn("%s [%s] '%s' not found in '%s'", logSource, ctx.entityId, leaf.title, parent.map((s) => s.title).join("/") || "(root)");
-      return false;
-    }
-    log.info("%s [%s] at '%s' after %d ms", logSource, ctx.entityId, label, Date.now() - started);
-    return true;
-  } finally {
-    navigating.delete(ctx.entityId);
+  log.info("%s [%s] navigating to '%s' (%s) by title", logSource, ctx.entityId, label, target.service);
+  if (!(await openList(ctx, target.service, parent, deadline))) return false;
+  const item = await findInList(ctx, target.service, listIdOf(ctx, target.service, parent), parent, leaf, deadline);
+  if (!item) {
+    log.warn("%s [%s] '%s' not found in '%s'", logSource, ctx.entityId, leaf.title, parent.map((s) => s.title).join("/") || "(root)");
+    return false;
   }
+  log.info("%s [%s] at '%s' after %d ms", logSource, ctx.entityId, label, Date.now() - started);
+  return true;
 }
 
 // The id to page the list at `path` with: its own path id; none for the root (the Main Menu id would select the
@@ -135,7 +130,7 @@ async function openList(ctx: PathNavigationContext, service: BrowseServiceId, ta
       return false;
     }
     await ctx.selectNetInput();
-    if (!(await waitFor(ctx.isNetInput, Math.min(deadline, Date.now() + INPUT_SETTLE_MS)))) {
+    if (!(await waitFor(ctx, ctx.isNetInput, Math.min(deadline, Date.now() + INPUT_SETTLE_MS)))) {
       log.warn("%s [%s] the AVR did not switch to the NET input", logSource, ctx.entityId);
       return false;
     }
@@ -155,6 +150,8 @@ async function openList(ctx: PathNavigationContext, service: BrowseServiceId, ta
       log.warn("%s [%s] folder '%s' not found in '%s'", logSource, ctx.entityId, target[depth].title, path.map((s) => s.title).join("/") || "(root)");
       return false;
     }
+    // Before the browse: opening a folder resets the list shown, which can be the one of the later action by now.
+    ctx.netMenu.assertCurrent();
     const opened = await ctx.browse({ media_id: item.media_id, media_type: ids.rootType, paging: new uc.Paging(1, PAGE_SIZE) });
     if (!(opened instanceof uc.BrowseResult) || !(await settle(ctx, service, target.slice(0, depth + 1), deadline))) {
       log.warn("%s [%s] '%s' did not open (tracked path '%s')", logSource, ctx.entityId, target[depth].title, (ctx.trackedPath(service) ?? []).map((s) => s.title).join("/"));
@@ -168,6 +165,7 @@ async function openList(ctx: PathNavigationContext, service: BrowseServiceId, ta
 // Wait until the AVR shows the list at `path` and the service counts as active (its input reply is in).
 async function settle(ctx: PathNavigationContext, service: BrowseServiceId, path: readonly PathSegment[], deadline: number, settleMs = PATH_SETTLE_MS): Promise<boolean> {
   return waitFor(
+    ctx,
     () => {
       const tracked = ctx.trackedPath(service);
       return !!tracked && samePath(tracked, path) && ctx.isServiceActive(service);
@@ -176,11 +174,11 @@ async function settle(ctx: PathNavigationContext, service: BrowseServiceId, path
   );
 }
 
-async function waitFor(condition: () => boolean, until: number): Promise<boolean> {
+async function waitFor(ctx: PathNavigationContext, condition: () => boolean, until: number): Promise<boolean> {
   for (;;) {
     if (condition()) return true;
     if (Date.now() >= until) return false;
-    await delay(50);
+    await ctx.netMenu.wait(50);
   }
 }
 
@@ -213,7 +211,7 @@ async function findInList(
     if (count !== undefined && page * PAGE_SIZE >= count) return undefined;
     if (items.length < PAGE_SIZE) {
       if (count === undefined) return undefined;
-      await delay(LOADING_RETRY_MS); // still loading: the same page again
+      await ctx.netMenu.wait(LOADING_RETRY_MS); // still loading: the same page again
       continue;
     }
     seen.push(...content);

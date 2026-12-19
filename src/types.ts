@@ -47,7 +47,6 @@ export interface IAvrInstanceLookup {
 
 // DIP: subset of CommandReceiver that CommandSender and avrState call. Interface placed here to break circular import.
 export interface ICommandReceiver {
-  whileTuneInPreloadStopped<T>(entityId: string, play: (wasPreloading: boolean) => Promise<T>): Promise<T>;
   maybeUpdateImage(entityId: string, force?: boolean): Promise<void>;
 }
 
