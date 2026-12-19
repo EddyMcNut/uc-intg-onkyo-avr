@@ -1,4 +1,4 @@
-import type { ConfigSource } from "./configManager.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
 import net from "net";
 import dgram from "dgram";
 import log from "./loggers.js";
@@ -128,6 +128,8 @@ export class EiscpDriver extends EventEmitter {
     this.commandWorkflow = new EiscpCommandWorkflow({
       avrContexts: this.avrContexts,
       getConfig: () => this.config,
+      showsTuneInPresets: () =>
+        (this.config.configuredZones ?? ["main"]).some((zone) => findAvrConfig(this.configSource, buildEntityId(this.config.model!, this.config.host!, zone))?.tuneinMenuStyle !== "full"),
       raw: (command) => this.raw(command),
       publishMetadata: (metadata, command) => {
         this.commandParser.patchMetadata(metadata);

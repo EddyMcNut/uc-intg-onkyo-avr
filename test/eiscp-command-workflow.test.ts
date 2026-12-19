@@ -8,6 +8,7 @@ describe("EiscpCommandWorkflow", () => {
     const publishMetadata = vi.fn();
     const workflow = new EiscpCommandWorkflow({
       avrContexts: testAvrContexts,
+      showsTuneInPresets: () => true,
       getConfig: () => ({ netMenuDelay: 0, tuneinPresetPosition: 2 }),
       raw,
       publishMetadata
@@ -23,6 +24,7 @@ describe("EiscpCommandWorkflow", () => {
     const raw = vi.fn().mockResolvedValue(undefined);
     const workflow = new EiscpCommandWorkflow({
       avrContexts: testAvrContexts,
+      showsTuneInPresets: () => true,
       getConfig: () => ({ netMenuDelay: 0 }),
       raw,
       publishMetadata: vi.fn()

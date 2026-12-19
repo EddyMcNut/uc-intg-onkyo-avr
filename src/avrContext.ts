@@ -28,6 +28,8 @@ export class AvrContext {
   readonly netPaths = new NetPathTracker();
   // Changes of the Bluetooth transmitter setting, one at a time (see bluetoothTransmitter.ts).
   readonly bluetoothTx = new BluetoothTxControl();
+  // Zone entity ids with a listening mode selection the AVR has not answered yet (see listeningModeSelection.ts).
+  readonly unansweredListeningModeSelections = new Set<string>();
 
   constructor(readonly physicalAvrId: string) {}
 

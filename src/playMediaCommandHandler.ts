@@ -235,12 +235,14 @@ export class PlayMediaCommandHandler {
         presetMap
       );
       if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(true);
-      const wasPreloading = this.commandReceiver?.abortTuneInPreload?.(entityId) ?? false;
-      // Only force select if preload was interrupted; wasPreloading || undefined ensures false becomes undefined
-      // so default logic (based on current state) applies when preload was not running
-      await this.selectBrowseService(entityId, TUNEIN_SERVICE_ID, setZonePrefix, netMenuDelay, { force: wasPreloading || undefined });
-
-      await this.eiscp.command(setZonePrefix(`tunein-preset ${preset.presetIndex}`));
+      const play = async (wasPreloading: boolean) => {
+        // Only force select if preload was interrupted; wasPreloading || undefined ensures false becomes undefined
+        // so default logic (based on current state) applies when preload was not running
+        await this.selectBrowseService(entityId, TUNEIN_SERVICE_ID, setZonePrefix, netMenuDelay, { force: wasPreloading || undefined });
+        await this.eiscp.command(setZonePrefix(`tunein-preset ${preset.presetIndex}`));
+      };
+      if (this.commandReceiver) await this.commandReceiver.whileTuneInPreloadStopped(entityId, play);
+      else await play(false);
       return uc.StatusCodes.Ok;
     }
 

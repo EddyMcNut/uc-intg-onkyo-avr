@@ -88,7 +88,7 @@ it("CommandSender rejects malformed entity ids and unknown AVR targets", async (
     refreshAvrState: async () => undefined
   } as any;
 
-  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const malformed = await sender.sharedCmdHandler({ id: "invalid" } as any, uc.MediaPlayerCommands.On);
   expect(malformed).toBe(uc.StatusCodes.BadRequest);
@@ -106,12 +106,13 @@ it("CommandSender executes core command branches and zone-specific routing", asy
   let refreshCalls = 0;
   const mockAvrState = {
     getSubSource: () => "spotify",
+    isEntityOn: (entityId: string) => !entityId.endsWith("main"),
     async refreshAvrState(): Promise<void> {
       refreshCalls += 1;
     }
   } as any;
 
-  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.Off } } as any;
   const zone2Entity = { id: "TX-RZ50 192.168.2.103 zone2", attributes: { state: uc.MediaPlayerStates.On } } as any;
@@ -190,7 +191,8 @@ it("strips network markers from Web Configurator source selections", async () =>
     { getSubSource: () => "spotify" } as any,
     undefined,
     testAvrContexts,
-    testMediaBrowser({ getSubSource: () => "spotify" } as any)
+    testMediaBrowser({ getSubSource: () => "spotify" } as any),
+    async () => true
   );
 
   const result = await sender.sharedCmdHandler({ id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.On } } as any, uc.MediaPlayerCommands.SelectSource, {
@@ -217,7 +219,7 @@ it("CommandSender handles relative volume ignore and throttle", async () => {
     refreshAvrState: async () => undefined
   } as any;
 
-  const sender = new CommandSender(mockDriver, config, mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, config, mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.On } } as any;
 
@@ -245,7 +247,7 @@ it("CommandSender handles known simple commands via handleSimpleCommand fallthro
     refreshAvrState: async () => undefined
   } as any;
 
-  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, makeConfig(), mockEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.On } } as any;
   const zone2Entity = { id: "TX-RZ50 192.168.2.103 zone2", attributes: { state: uc.MediaPlayerStates.On } } as any;
@@ -303,7 +305,7 @@ it("CommandSender covers connection-failure, queueThreshold-fallback, main-zone 
 
     const mockDriver = {} as any;
     const mockAvrState = { getSubSource: () => "spotify", refreshAvrState: async () => undefined } as any;
-    const sender = new CommandSender(mockDriver, cfg, failEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+    const sender = new CommandSender(mockDriver, cfg, failEiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => false);
 
     const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.Off } } as any;
 
@@ -353,7 +355,7 @@ it("CommandSender routes main-zone VolumeUp/Down and Volume with fallback settin
 
   const mockDriver = {} as any;
   const mockAvrState = { getSubSource: () => "spotify", refreshAvrState: async () => undefined } as any;
-  const sender = new CommandSender(mockDriver, cfg, eiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, cfg, eiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.On } } as any;
 
@@ -405,7 +407,7 @@ it("CommandSender covers SelectSource edge branches", async () => {
 
   const mockDriver = {} as any;
   const mockAvrState = { getSubSource: () => "spotify", refreshAvrState: async () => undefined } as any;
-  const sender = new CommandSender(mockDriver, cfg, eiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender(mockDriver, cfg, eiscp as any, mockAvrState, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   const mainEntity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state: uc.MediaPlayerStates.On } } as any;
 
@@ -429,7 +431,23 @@ it("CommandSender answers ServerError instead of rejecting when the AVR drops th
   mockEiscp.command = async () => {
     throw new Error("Send command while not connected");
   };
-  const sender = new CommandSender({} as any, makeConfig(), mockEiscp as any, {} as any, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()));
+  const sender = new CommandSender({} as any, makeConfig(), mockEiscp as any, {} as any, undefined, testAvrContexts, testMediaBrowser(new AvrStateManager()), async () => true);
 
   await expect(sender.sharedCmdHandler({ id: "TX-RZ50 192.168.2.103 main", attributes: {} } as any, uc.MediaPlayerCommands.CursorUp)).resolves.toBe(uc.StatusCodes.ServerError);
+});
+
+// On a network service the media player's state is PLAYING or PAUSED while the AVR is on.
+it.each([uc.MediaPlayerStates.On, uc.MediaPlayerStates.Playing, uc.MediaPlayerStates.Paused])("power toggle switches an AVR that is on to standby (entity state %s)", async (state) => {
+  const { CommandSender } = await import("../src/commandSender.js");
+  const entity = { id: "TX-RZ50 192.168.2.103 main", attributes: { state } } as any;
+  const avrState = new AvrStateManager();
+  const eiscp = makeMockEiscp(true);
+  const sender = new CommandSender({} as any, makeConfig(), eiscp as any, avrState, undefined, testAvrContexts, testMediaBrowser(avrState), async () => true);
+
+  avrState.setPowerState(entity.id, "on");
+  await sender.sharedCmdHandler(entity, uc.MediaPlayerCommands.Toggle);
+  avrState.setPowerState(entity.id, "standby");
+  await sender.sharedCmdHandler(entity, uc.MediaPlayerCommands.Toggle);
+
+  expect(eiscp.commands).toEqual(["system-power standby", "system-power on"]);
 });

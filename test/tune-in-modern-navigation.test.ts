@@ -48,7 +48,7 @@ function setup(delayedMenu = false, xmlDelay = 0) {
   const driver = new EiscpDriver({ model: "TX-RZ50", host: "192.0.2.104", networkNavigationMode: "modern", netMenuDelay: 0 }, testAvrContexts, testConfigStore, avrStateManager);
   vi.spyOn(driver, "connected", "get").mockReturnValue(true);
   vi.spyOn(driver, "waitForConnect").mockResolvedValue(undefined);
-  const sender = new CommandSender({ updateEntityAttributes: vi.fn() } as any, config, driver, avrStateManager, undefined, testAvrContexts, testMediaBrowser(avrStateManager));
+  const sender = new CommandSender({ updateEntityAttributes: vi.fn() } as any, config, driver, avrStateManager, undefined, testAvrContexts, testMediaBrowser(avrStateManager), async () => true);
   const browser = new TuneInBrowseHandler(avrStateManager, testAvrContexts, testMediaBrowser(avrStateManager), testConfigStore);
   const adapter = new TuneInZoneAgnosticAdapter({
     avrContexts: testAvrContexts,

@@ -5,7 +5,6 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { SelectAttributes, SelectCommands } from "@unfoldedcircle/integration-api";
 import { EiscpInstance, IPhysicalConnectionLookup, IAvrInstanceLookup } from "./types.js";
 import { buildPhysicalAvrId } from "./configConstants.js";
-import { ensureEiscpConnected } from "./utils.js";
 import log from "./loggers.js";
 
 // Returned by sendOptionToAvr when the option was not sent because an earlier change still waits for the AVR.
@@ -31,6 +30,10 @@ export interface SelectEntitySpec {
   // The select shows a new option only when the AVR reports it, not as soon as it was sent (for a setting the AVR
   // applies with a delay).
   showOnlyAvrReports?: boolean;
+  // The select shows a new option just before it is sent, so the AVR's answer comes after it: the AVR may refuse the
+  // option and answer with the one that stays active, often before the send is done (it includes the pause between two
+  // commands). If sending fails, the select shows the previous option again.
+  showBeforeSending?: boolean;
 }
 
 export class SelectEntityHandler {
@@ -42,6 +45,7 @@ export class SelectEntityHandler {
   private readonly optionToArg: (option: string) => string;
   private readonly sendOptionToAvr?: SelectEntitySpec["sendOptionToAvr"];
   private readonly showOnlyAvrReports: boolean;
+  private readonly showBeforeSending: boolean;
 
   constructor(
     private readonly driver: uc.IntegrationAPI,
@@ -56,6 +60,7 @@ export class SelectEntityHandler {
     this.optionToArg = spec.optionToArg ?? ((option) => option);
     this.sendOptionToAvr = spec.sendOptionToAvr;
     this.showOnlyAvrReports = spec.showOnlyAvrReports ?? false;
+    this.showBeforeSending = spec.showBeforeSending ?? false;
     // Derive "listeningModeHandler:" / "inputSelectorHandler:" from the suffix.
     this.logSource = spec.entitySuffix.slice(1).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) + "Handler:";
   }
@@ -79,7 +84,7 @@ export class SelectEntityHandler {
       return uc.StatusCodes.ServiceUnavailable;
     }
 
-    if (!(await ensureEiscpConnected(physicalConnection.eiscp, { model: instance.config.model, host: instance.config.ip, port: instance.config.port }, entity.id, this.logSource))) {
+    if (!(await this.connectionManager.ensureConnectedForCommand(physicalAVR, entity.id))) {
       return uc.StatusCodes.Timeout;
     }
 
@@ -122,28 +127,34 @@ export class SelectEntityHandler {
       }
 
       log.info("%s [%s] Setting %s to: %s", this.logSource, entity.id, this.logLabel.toLowerCase(), newOption);
-      if (this.sendOptionToAvr) {
-        const sent = await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption);
-        if (sent === SELECT_OPTION_BUSY) return uc.StatusCodes.Conflict;
-        newOption = sent || newOption;
-      } else {
-        await physicalConnection.eiscp.command({
-          zone: instance.config.zone,
-          command: this.eiscpCommand,
-          args: this.optionToArg(newOption)
-        });
+      if (this.showBeforeSending) this.showOption(entity.id, newOption);
+      try {
+        if (this.sendOptionToAvr) {
+          const sent = await this.sendOptionToAvr(physicalConnection.eiscp, avrEntry, instance.config.zone, newOption);
+          if (sent === SELECT_OPTION_BUSY) return uc.StatusCodes.Conflict;
+          newOption = sent || newOption;
+        } else {
+          await physicalConnection.eiscp.command({
+            zone: instance.config.zone,
+            command: this.eiscpCommand,
+            args: this.optionToArg(newOption)
+          });
+        }
+      } catch (err) {
+        if (this.showBeforeSending) this.showOption(entity.id, currentOption);
+        throw err;
       }
 
-      if (!this.showOnlyAvrReports) {
-        this.driver.updateEntityAttributes(entity.id, {
-          [SelectAttributes.CurrentOption]: newOption
-        });
-      }
+      if (!this.showOnlyAvrReports && !this.showBeforeSending) this.showOption(entity.id, newOption);
 
       return uc.StatusCodes.Ok;
     } catch (err) {
       log.error("%s [%s] Failed to set %s:", this.logSource, entity.id, this.logLabel.toLowerCase(), err);
       return uc.StatusCodes.ServerError;
     }
+  }
+
+  private showOption(entityId: string, option: string): void {
+    this.driver.updateEntityAttributes(entityId, { [SelectAttributes.CurrentOption]: option });
   }
 }

@@ -5,7 +5,6 @@ import { EventEmitter } from "node:events";
 import * as uc from "@unfoldedcircle/integration-api";
 
 vi.mock("../src/utils.js", () => ({
-  ensureEiscpConnected: vi.fn().mockResolvedValue(true),
   delay: vi.fn().mockResolvedValue(undefined),
   toHex: (n: number, w: number) => n.toString(16).toUpperCase().padStart(w, "0")
 }));
@@ -34,7 +33,8 @@ function makeHandler(overrides: any = {}) {
   const driver = { updateEntityAttributes: vi.fn() };
   const mockEiscp = makeMockEiscp();
   const connMgr = {
-    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: undefined })
+    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: undefined }),
+    ensureConnectedForCommand: vi.fn().mockResolvedValue(true)
   };
   const instance: { config: AvrConfig } = {
     config: {
@@ -88,8 +88,7 @@ describe("remoteEntityCommandHandler", () => {
 
   it("returns Timeout when AVR cannot be connected", async () => {
     const mock = makeHandler();
-    const { ensureEiscpConnected } = await import("../src/utils.js");
-    (ensureEiscpConnected as any).mockResolvedValueOnce(false);
+    mock.connMgr.ensureConnectedForCommand.mockResolvedValueOnce(false);
     const handler = await createHandler(mock);
 
     const entity = remoteEntity();

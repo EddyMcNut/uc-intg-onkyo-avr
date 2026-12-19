@@ -8,5 +8,8 @@ import { testConfigStore } from "./configStore.js";
 
 export const testMediaBrowserServices = new MediaBrowserServices(testAvrContexts, testConfigStore);
 
-// A media browser on the component's own state API: browseMedia reads source and sub-source from it.
-export const testMediaBrowser = (avrStateApi: Pick<AvrStateApi, "getSource" | "getSubSource">): MediaBrowser => new MediaBrowser(avrStateApi, testMediaBrowserServices);
+// A media browser on the component's own state API: browseMedia reads source and sub-source from it (and whether the AVR
+// still has to confirm TuneIn, which most stand-ins leave out).
+type BrowseState = Pick<AvrStateApi, "getSource" | "getSubSource"> & Partial<Pick<AvrStateApi, "isServiceEntryPending">>;
+
+export const testMediaBrowser = (avrStateApi: BrowseState): MediaBrowser => new MediaBrowser(avrStateApi as AvrStateApi, testMediaBrowserServices);

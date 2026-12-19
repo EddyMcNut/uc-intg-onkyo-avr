@@ -36,6 +36,7 @@ import { ALL_SUFFIXES, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.
 import { AvrInfoRefresh } from "./avrInfoRefresh.js";
 import { AvrInfoApplier } from "./avrInfoApplier.js";
 import { EntityPublisher } from "./entityPublisher.js";
+import { createListeningModeSend } from "./listeningModeSelection.js";
 import { createTunerPresetRecall } from "./tunerPresetRecall.js";
 import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, createBluetoothTxSend } from "./bluetoothTransmitter.js";
 
@@ -128,7 +129,9 @@ export default class Driver {
       getOptions: (avrEntry) => {
         const audioFormat = this.avrStateApi.getAudioFormat(avrEntry);
         return this.entityRegistrar.getListeningModeOptions(audioFormat !== "unknown" ? audioFormat : undefined, avrEntry);
-      }
+      },
+      sendOptionToAvr: createListeningModeSend(this.avrContexts),
+      showBeforeSending: true
     });
     this.inputSelectorHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
       entitySuffix: "_input_selector",
@@ -183,13 +186,7 @@ export default class Driver {
     this.entityRegistrationCoordinator = this.createEntityRegistrationCoordinator();
 
     // Create connect coordinator — orchestrates physical connections, zone instances, and initial queries
-    this.connectCoordinator = new ConnectCoordinator(
-      this.connectionManager,
-      this.avrInstances,
-      this.queryAvrState.bind(this),
-      this.queryAllZonesState.bind(this),
-      this.createAvrSpecificConfig.bind(this)
-    );
+    this.connectCoordinator = new ConnectCoordinator(this.connectionManager, this.avrInstances, this.queryAvrState.bind(this), this.createAvrSpecificConfig.bind(this));
     this.setupDriverEvents();
     this.setupEventHandlers();
     log.info("%s Loaded config at startup: %o", logSource, this.config);
@@ -348,6 +345,9 @@ export default class Driver {
     const zoneEntityIds = (this.config.avrs ?? [])
       .filter((avrConfig) => buildPhysicalAvrId(avrConfig.model, avrConfig.ip) === physicalAVR)
       .map((avrConfig) => buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone));
+    // A query sent before the connection was lost says nothing about the state after it: without this, a connection that
+    // is back within seconds was not queried, as if that query were still recent.
+    if (!available) for (const zoneEntityId of zoneEntityIds) this.avrStateQuery.forgetQuery(zoneEntityId);
     setZoneEntitiesAvailability(this.driver, zoneEntityIds, available, this.avrStateApi);
   }
 
@@ -405,20 +405,14 @@ export default class Driver {
     await this.avrStateQuery.queryAvrState(avrEntry, eiscp, zone, context, queueThreshold);
   }
 
-  // Query state for all zones of a physical AVR
+  // Query state for all zones of a physical AVR after it was (re)connected. Also zones last known as off, or not known
+  // yet: they can have been switched on while there was no connection, and the AVR does not report that by itself.
   private async queryAllZonesState(physicalAVR: string, eiscp: EiscpDriver, context: string): Promise<void> {
     const queried: string[] = [];
     let firstZone = true;
     for (const [avrEntry, instance] of this.avrInstances) {
       const entryPhysicalAVR = buildPhysicalAvrId(instance.config.model, instance.config.ip);
       if (entryPhysicalAVR === physicalAVR) {
-        // For non-initial queries, only query zones that are powered on Initial queries (after connection) will query all zones to get power state
-        const isInitialQuery = context.includes("after reconnection") || context.includes("after connection");
-        if (!isInitialQuery && !this.avrStateApi.isEntityOn(avrEntry)) {
-          log.debug("%s [%s] Skipping query for zone in standby (%s)", logSource, avrEntry, context);
-          continue;
-        }
-
         const queueThreshold = instance.config.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD;
         // Wait between zones (except first) to give AVR time to process
         if (!firstZone) {
@@ -476,7 +470,10 @@ export default class Driver {
           this.handleAvrInfo.bind(this)
         );
       },
-      (avrSpecificConfig, eiscp, commandReceiver) => new CommandSender(this.driver, avrSpecificConfig, eiscp, this.avrStateApi, commandReceiver, this.avrContexts, this.mediaBrowser)
+      (avrSpecificConfig, eiscp, commandReceiver) =>
+        new CommandSender(this.driver, avrSpecificConfig, eiscp, this.avrStateApi, commandReceiver, this.avrContexts, this.mediaBrowser, (entityId) =>
+          this.connectionManager.ensureConnectedForCommand(buildPhysicalAvrId(avrSpecificConfig.model!, avrSpecificConfig.ip!), entityId)
+        )
     );
 
     if (hasInstances) {

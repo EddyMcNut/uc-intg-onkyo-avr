@@ -23,6 +23,9 @@ export const REPLY_TIMEOUT = 5000;
 // How long a command may wait for the connection to the AVR (ms), and the pause between connect attempts in that time.
 export const COMMAND_CONNECT_DEADLINE = 8000;
 export const COMMAND_CONNECT_RETRY_PAUSE = 500;
+// How long one album art request to the AVR's web server may take (ms), body included. Updates of the same AVR wait for
+// the running one, so a request that hangs would otherwise block all artwork.
+export const ALBUM_ART_TIMEOUT = 5000;
 // Default timeout for waitForConnect (ms)
 export const WAIT_FOR_CONNECT_TIMEOUT = 5000;
 

@@ -1,9 +1,12 @@
 import { buildPhysicalAvrId } from "./configConstants.js";
-import type { AvrContextRegistry } from "./avrContext.js";
-import { delay } from "./utils.js";
+import type { AvrContext, AvrContextRegistry } from "./avrContext.js";
+import { delay, toHex, waitUntil } from "./utils.js";
 import type { EiscpConfig } from "./eiscpTypes.js";
 import { getZonePrefix } from "./zoneMappings.js";
 import log from "./loggers.js";
+
+// The TX-RZ50 sends a list of 156 rows in about a second.
+const PRESET_LIST_TIMEOUT = 2000;
 
 export const NSS_SERVICE_NAMES: Readonly<Record<string, string[]>> = {
   NSS01: ["tuneinradio", "tunein"],
@@ -28,6 +31,8 @@ export interface EiscpCommandWorkflowDependencies {
   raw: (command: string) => Promise<void>;
   publishMetadata: (metadata: WorkflowMetadata, command: string) => void;
   avrContexts: AvrContextRegistry;
+  // Whether the media browser shows My Presets (for at least one zone) instead of TuneIn's full menu.
+  showsTuneInPresets: () => boolean;
 }
 
 export function isTuneInPresetCommand(command: string): boolean {
@@ -43,6 +48,8 @@ export function extractNetworkServiceCode(command: string): string | undefined {
 
 /** Handles AVR-specific multi-command navigation while EiscpDriver owns transport concerns. */
 export class EiscpCommandWorkflow {
+  private listSequence = 0;
+
   constructor(private readonly dependencies: EiscpCommandWorkflowDependencies) {}
 
   async send(command: string, zone: string): Promise<void> {
@@ -76,9 +83,34 @@ export class EiscpCommandWorkflow {
     await delay(menuDelay);
     await this.dependencies.raw("NTCSELECT");
     await delay(menuDelay * 3);
+    const openedAt = Date.now();
+    const headersBefore = this.avrContext()?.netHeaderCount ?? 0;
     await this.dependencies.raw(`NLSI${menuPosition}`);
-    await delay(menuDelay * 2);
+    await this.loadTuneInPresets(headersBefore, menuDelay * 2);
+    await delay(Math.max(0, menuDelay * 2 - (Date.now() - openedAt)));
     await this.dependencies.raw(`NLSI${presetIndex}`);
+  }
+
+  private avrContext(): AvrContext | undefined {
+    const { model, host } = this.dependencies.getConfig();
+    return model && host ? this.dependencies.avrContexts.get(buildPhysicalAvrId(model, host)) : undefined;
+  }
+
+  // My Presets is open now, until the preset is selected. The AVR itself only shows its first ten rows, so when the
+  // whole list is not known yet (the preset was played before or during the preload) ask for it here: a later request
+  // would have to open My Presets again while the station plays.
+  private async loadTuneInPresets(headersBefore: number, openTimeoutMs: number): Promise<void> {
+    const context = this.avrContext();
+    if (!context || context.tuneInPresets.isComplete() || !this.dependencies.showsTuneInPresets()) return;
+    const presets = context.tuneInPresets;
+
+    const isOpen = () => context.netHeaderCount > headersBefore && presets.state().contextTitle === "my presets";
+    if (!(await waitUntil(isOpen, openTimeoutMs))) return;
+    const layer = toHex(context.tuneInMenu.nlsLayerNumber || 2, 2);
+    const sequence = toHex(this.listSequence++ & 0xffff, 4);
+    await this.dependencies.raw(`NLAL${sequence}${layer}000003E7`);
+    // Selecting the preset makes a page that is still on its way belong to a previous list, so wait for it.
+    if (!(await waitUntil(() => presets.isComplete(), PRESET_LIST_TIMEOUT))) log.warn("eiscpCommandWorkflow: the AVR did not send the whole TuneIn presets list");
   }
 
   private async sendNetworkService(code: string, zone: string): Promise<void> {

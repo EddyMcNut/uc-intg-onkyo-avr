@@ -4,6 +4,7 @@ import { IntegrationConfig } from "./configConstants.js";
 import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
+import { ALBUM_ART_TIMEOUT } from "./constants.js";
 import { createTunerArtwork } from "./serviceThumbnails.js";
 import { ZoneAgnosticMediaStateStore } from "./zoneAgnosticMediaState.js";
 
@@ -165,7 +166,7 @@ export class ZoneMediaRenderer {
     // Fast path: cheap conditional check via HTTP headers so an unchanged image is never
     // fully re-downloaded. Most AVR web servers expose an ETag or Last-Modified header.
     try {
-      const headResponse = await fetch(url, { method: "HEAD" });
+      const headResponse = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(ALBUM_ART_TIMEOUT) });
       log.debug("%s [%s] album art HEAD %s -> HTTP %s", logSource, entityId, url, headResponse.status);
       const etag = headResponse.headers.get("etag");
       const lastModified = headResponse.headers.get("last-modified");
@@ -178,7 +179,7 @@ export class ZoneMediaRenderer {
     }
 
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(ALBUM_ART_TIMEOUT) });
       log.debug("%s [%s] album art GET %s -> HTTP %s", logSource, entityId, url, response.status);
       if (!response.ok) {
         return "";

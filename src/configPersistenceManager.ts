@@ -120,7 +120,9 @@ export class ConfigPersistenceManager {
       this.configStore.addAvr(avrCfg);
     }
 
-    this.configStore.save({ logLevel: parsedConfig.logLevelValue });
+    // Zones of this AVR beyond the chosen number of zones are no longer configured.
+    const avrs = (this.configStore.get().avrs ?? []).filter((avr) => avr.ip !== parsedConfig.ipVal || zones.includes(avr.zone));
+    this.configStore.save({ avrs, logLevel: parsedConfig.logLevelValue });
     setLogLevel(parsedConfig.logLevelValue);
     await this.onConfigSaved();
     return { errors: [], success: true };

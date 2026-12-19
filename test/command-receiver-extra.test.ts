@@ -316,9 +316,9 @@ describe("updateConfig", () => {
   });
 });
 
-describe("abortTuneInPreload", () => {
-  it("returns false for unknown entity", async () => {
+describe("whileTuneInPreloadStopped", () => {
+  it("runs the callback and tells it that no preload was running for an unknown entity", async () => {
     const { receiver } = await makeReceiver();
-    expect(receiver.abortTuneInPreload("nonexistent")).toBe(false);
+    await expect(receiver.whileTuneInPreloadStopped("nonexistent", async (wasPreloading: boolean) => wasPreloading)).resolves.toBe(false);
   });
 });

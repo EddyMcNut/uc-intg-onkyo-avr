@@ -172,9 +172,9 @@ export class ZoneAgnosticUpdateProcessor {
     await this.tuneInPreloader.preloadTuneInPresets(entityId);
   }
 
-  // Aborts an in-flight TuneIn preload for the given entity's AVR. Returns true if a preload was running and has been flagged to stop.
-  abortTuneInPreload(entityId: string): boolean {
-    return this.tuneInPreloader.abortPreload(entityId);
+  // See TuneInPreloader.whileStopped.
+  whileTuneInPreloadStopped<T>(entityId: string, play: (wasPreloading: boolean) => Promise<T>): Promise<T> {
+    return this.tuneInPreloader.whileStopped(entityId, play);
   }
 
   // Drop stale TuneIn "now playing" marks for the entity's AVR (e.g. when it goes to standby), so a later
@@ -194,7 +194,7 @@ export class ZoneAgnosticUpdateProcessor {
     const audioOutputValue = argument?.audioOutputValue ?? "";
     const listeningMode = argument?.listeningMode ?? "";
     const source = this.state.getSource(sourceEntityId);
-    const affectedZones = this.state.getEntitiesBySource(source);
+    const affectedZones = this.state.getEntitiesByPhysicalAvrAndSource(this.getPhysicalAvrId(sourceEntityId), source);
     const targetZones = affectedZones.length > 0 ? affectedZones : [sourceEntityId];
 
     for (const zoneEntityId of targetZones) {

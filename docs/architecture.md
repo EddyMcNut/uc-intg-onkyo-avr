@@ -188,8 +188,8 @@ The command result means that the command was accepted or queued. The authoritat
 ### Connection / infrastructure layer
 
 - `ConnectCoordinator` — creates physical connections and zone instances.
-- `ConnectionManager` — owns physical AVR connections. Holds the reconnect of an AVR while setup's input-source probe talks to it: the AVR keeps one connection per source address, so reconnecting would drop the probe. Reports an AVR unavailable once per outage, not after every failed attempt.
-- `ReconnectionManager` — retry and backoff scheduling. Runs one reconnection round per AVR at a time (Remote connects and subscriptions during a round share its result); each attempt gets its own timeout and waits it out even when it fails at once (unreachable host).
+- `ConnectionManager` — owns physical AVR connections. Holds the reconnect of an AVR while setup's input-source probe talks to it: the AVR keeps one connection per source address, so reconnecting would drop the probe. Reports an AVR unavailable once per outage, not after every failed attempt. `ensureConnected` is the one way to bring a connection back, for the Remote connecting or waking, a subscription and a command (`ensureConnectedForCommand`: quick attempts, an answer within 8 s): it shares running attempts, queries the state of all zones afterwards and schedules retries when it fails.
+- `ReconnectionManager` — retry and backoff scheduling. Runs one reconnection round per AVR at a time (Remote connects, subscriptions and commands during a round share its result; a waiting command speeds it up); each attempt gets its own timeout and waits it out even when it fails at once (unreachable host).
 - `SetupInputSourceProbe` — temporary setup-time discovery/NRI connection.
 - `EiscpDriver` — TCP/UDP transport, framing, queues, lifecycle events and the reply check after commands.
 
@@ -214,6 +214,7 @@ The command result means that the command was accepted or queued. The authoritat
 - `audioFormatClassifier.ts`, `menuEntryParser.ts`, `eiscp-multi-zone.ts` — isolated parsing and transformation helpers.
 - `volumeConversion.ts` — slider position ↔ AVR display value ↔ ISCP volume, and the volume sensor's dB display.
 - `tunerPresetRecall.ts` — maps a Tuner Presets option to the `PRS` slot command.
+- `listeningModeSelection.ts` — sends a Listening Mode option. The select shows it just before it is sent, so the AVR's answer (the mode that stays active when it refuses one) has the last word; after the answer `N/A` the receiver asks the mode once.
 
 ### State and service modules
 

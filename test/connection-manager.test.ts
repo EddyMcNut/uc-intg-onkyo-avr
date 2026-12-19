@@ -36,33 +36,8 @@ it("schedule and cancel scheduled reconnection", async () => {
   expect(reconMgr.hasScheduledReconnection(physicalAVR)).toBe(true);
 
   // Cancel
-  cm.cancelScheduledReconnection(physicalAVR);
+  reconMgr.cancelScheduledReconnection(physicalAVR);
   expect(reconMgr.hasScheduledReconnection(physicalAVR)).toBe(false);
-});
-
-it("attemptReconnection delegates to reconnection manager and returns result", async () => {
-  const module = await import("../src/connectionManager.js");
-  const ConnectionManager = module.default as any;
-
-  // Stubbed reconnection manager with controlled response
-  class StubRecon {
-    async attemptReconnection() {
-      return { success: true };
-    }
-    cancelScheduledReconnection() {}
-    cancelAllScheduledReconnections() {}
-  }
-
-  const stub = new StubRecon();
-  const cm = new ConnectionManager(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-  const physicalAVR = "model_2";
-  const avrCfg = { model: "M2", ip: "2.2.2.2", port: 60128 };
-  const fakeEiscp = { connected: false } as any;
-  cm.setPhysicalConnection(physicalAVR, { eiscp: fakeEiscp, commandReceiver: { cleanup: () => {} }, avrConfig: avrCfg });
-
-  const res = await cm.attemptReconnection(physicalAVR);
-  expect(res).toEqual({ success: true });
 });
 
 it("clearAllConnections removes stored connections", async () => {

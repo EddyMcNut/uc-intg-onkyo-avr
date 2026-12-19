@@ -8,7 +8,7 @@ import { delay } from "./utils.js";
 
 const logSource = "connectCoordinator:";
 
-import { AvrInstance, PhysicalConnection, CreateCommandReceiverFactory, CreateCommandSenderFn, QueryAvrStateFn, QueryAllZonesStateFn } from "./types.js";
+import { AvrInstance, PhysicalConnection, CreateCommandReceiverFactory, CreateCommandSenderFn, QueryAvrStateFn } from "./types.js";
 
 // Create or refresh zone instances in the given map.
 export async function ensureZoneInstances(
@@ -47,20 +47,12 @@ export default class ConnectCoordinator {
   private connectionManager: ConnectionManager;
   private avrInstances: Map<string, AvrInstance>;
   private queryAvrState: QueryAvrStateFn;
-  private queryAllZonesState: QueryAllZonesStateFn;
   private readonly createAvrSpecificConfig: (cfg: AvrConfig) => IntegrationConfig;
 
-  constructor(
-    connectionManager: ConnectionManager,
-    avrInstances: Map<string, AvrInstance>,
-    queryAvrState: QueryAvrStateFn,
-    queryAllZonesState: QueryAllZonesStateFn,
-    createAvrSpecificConfig?: (cfg: AvrConfig) => IntegrationConfig
-  ) {
+  constructor(connectionManager: ConnectionManager, avrInstances: Map<string, AvrInstance>, queryAvrState: QueryAvrStateFn, createAvrSpecificConfig?: (cfg: AvrConfig) => IntegrationConfig) {
     this.connectionManager = connectionManager;
     this.avrInstances = avrInstances;
     this.queryAvrState = queryAvrState;
-    this.queryAllZonesState = queryAllZonesState;
     this.createAvrSpecificConfig = createAvrSpecificConfig ?? ((c) => ({ ...c, queueThreshold: c.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD }) as IntegrationConfig);
   }
 
@@ -94,8 +86,15 @@ export default class ConnectCoordinator {
     }
 
     const alreadyQueriedAvrs = new Set<string>();
+    // Taken before the first attempt: the Remote can enter standby while these attempts run, and then the AVRs that
+    // are still to come must not be connected either.
+    const cancelChecks = new Map([...uniqueAvrs.keys()].map((physicalAVR) => [physicalAVR, this.connectionManager.reconnectCancellationCheck(physicalAVR)]));
 
     for (const [physicalAVR, avrConfig] of uniqueAvrs) {
+      if (cancelChecks.get(physicalAVR)!()) {
+        log.info("%s [%s] Connecting was cancelled, skipping", logSource, physicalAVR);
+        continue;
+      }
       let physicalConnection = this.connectionManager.getPhysicalConnection(physicalAVR);
 
       if (!physicalConnection) {
@@ -112,10 +111,8 @@ export default class ConnectCoordinator {
 
         if (!physicalConnection.eiscp.connected) {
           log.info("%s [%s] TCP connection lost, reconnecting to AVR...", logSource, physicalAVR);
-          const result = await this.connectionManager.attemptReconnection(physicalAVR);
-          if (result.success) {
-            this.connectionManager.cancelScheduledReconnection(physicalAVR);
-            await this.queryAllZonesState(physicalAVR, physicalConnection.eiscp, "after reconnection in connectCoordinator");
+          if (await this.connectionManager.ensureConnected(physicalAVR, "Remote connect")) {
+            await this.connectionManager.stateQueried(physicalAVR);
             alreadyQueriedAvrs.add(physicalAVR);
           }
         }

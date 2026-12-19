@@ -5,10 +5,9 @@ import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversi
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { ICommandReceiver, AvrStateApi } from "./types.js";
 import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
-import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
+import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES, sendSimpleCommand } from "./simpleCommands.js";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
 import log from "./loggers.js";
-import { ensureEiscpConnected } from "./utils.js";
 import type { MediaBrowser } from "./mediaBrowser.js";
 import { PlayMediaCommandHandler } from "./playMediaCommandHandler.js";
 import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
@@ -41,7 +40,9 @@ export class CommandSender {
     avrStateApi: AvrStateApi,
     commandReceiver: ICommandReceiver | undefined,
     private readonly avrContexts: AvrContextRegistry,
-    private readonly mediaBrowser: MediaBrowser
+    private readonly mediaBrowser: MediaBrowser,
+    // Brings the connection of this AVR back when it is down (ConnectionManager.ensureConnectedForCommand).
+    private readonly ensureConnected: (entityId: string) => Promise<boolean>
   ) {
     this.driver = driver;
     this.config = config;
@@ -84,7 +85,7 @@ export class CommandSender {
       return uc.StatusCodes.BadRequest;
     }
 
-    if (!(await ensureEiscpConnected(this.eiscp, { model: targetAvr.model, host: targetAvr.ip, port: targetAvr.port }, entity.id, logSource))) {
+    if (!(await this.ensureConnected(entity.id))) {
       return uc.StatusCodes.Timeout;
     }
 
@@ -134,7 +135,8 @@ export class CommandSender {
     [
       uc.MediaPlayerCommands.Toggle,
       async (entity, _zone, sz) => {
-        entity.attributes?.state === uc.MediaPlayerStates.On ? await this.eiscp.command(sz("system-power standby")) : await this.eiscp.command(sz("system-power on"));
+        // The power state, not the entity's state: that is PLAYING or PAUSED on a network service while the AVR is on.
+        await this.eiscp.command(sz(this.avrStateApi.isEntityOn(entity.id) ? "system-power standby" : "system-power on"));
         return uc.StatusCodes.Ok;
       }
     ],
@@ -378,7 +380,7 @@ export class CommandSender {
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s executing simple command '%s' → %s", logSource, cmdId, zonePrefixed);
-    await this.eiscp.command(zonePrefixed);
+    await sendSimpleCommand(this.eiscp, this.commandReceiver, entityId, commandStr, zonePrefixed);
     return uc.StatusCodes.Ok;
   }
 

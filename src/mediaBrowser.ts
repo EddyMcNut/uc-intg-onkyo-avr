@@ -2,6 +2,8 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { MEDIA_BROWSING } from "./constants.js";
 import type { AvrStateView } from "./types.js";
 import log from "./loggers.js";
+import { TUNEIN_SERVICE_ID } from "./browseServiceContract.js";
+import { waitUntil } from "./utils.js";
 import {
   DEEZER_BACK_ID,
   DEEZER_MENU_ROOT_ID,
@@ -34,6 +36,8 @@ import {
 
 const logSource = "mediaBrowser:";
 const DEFAULT_BROWSE_PAGE_SIZE = 25;
+// Longest a browse waits for the TuneIn presets; after that it is answered with what is there.
+const TUNEIN_PRESETS_TIMEOUT = 10000;
 
 export {
   DEEZER_BACK_ID,
@@ -73,8 +77,8 @@ function withPaging(options: uc.BrowseOptions): uc.BrowseOptions {
 // driver and passed to the components that browse; `services` gives them the per-service browsers.
 export class MediaBrowser {
   constructor(
-    // Only source and sub-source are read.
-    private readonly avrStateApi: Pick<AvrStateView, "getSource" | "getSubSource">,
+    // Only source, sub-source and a pending service entry are read.
+    private readonly avrStateApi: Pick<AvrStateView, "getSource" | "getSubSource" | "isServiceEntryPending">,
     readonly services: MediaBrowserServices
   ) {}
 
@@ -96,6 +100,7 @@ export class MediaBrowser {
         if (options.media_type === TUNEIN_MENU_ROOT_TYPE) {
           return this.services.browseTuneInMenuMedia(entityId, withPaging(options));
         }
+        await this.waitForTuneInPresets(entityId, options);
         return this.services.browseTuneInMedia(entityId, withPaging(options));
       case "tidal":
         return this.services.browseTidalMedia(entityId, withPaging(options));
@@ -107,5 +112,14 @@ export class MediaBrowser {
         log.debug("%s [%s] unsupported media browsing for subSource [%s]", logSource, entityId, subSource);
         return uc.StatusCodes.NotFound;
     }
+  }
+
+  // The Remote does not ask again by itself, so a list that is still being loaded is waited for instead of answered
+  // with the rows that happen to be there: from selecting TuneIn until the preload, or the preset playing, is done.
+  private async waitForTuneInPresets(entityId: string, options: uc.BrowseOptions): Promise<void> {
+    if ((options.paging?.offset ?? 0) > 0) return;
+    const { tuneIn } = this.services;
+    const isLoading = () => !tuneIn.hasAllPresets(entityId) && (tuneIn.isCollectingPresets(entityId) || this.avrStateApi.isServiceEntryPending(entityId, TUNEIN_SERVICE_ID));
+    await waitUntil(() => !isLoading(), TUNEIN_PRESETS_TIMEOUT);
   }
 }

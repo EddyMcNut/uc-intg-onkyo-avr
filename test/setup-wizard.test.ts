@@ -240,6 +240,69 @@ describe("setup wizard: reconfigure", () => {
   });
 });
 
+describe("setup wizard: settings are kept or dropped as the user chose", () => {
+  const zonesOf = (avrs: AvrConfig[] | undefined) => (avrs ?? []).map((avr) => `${avr.ip} ${avr.zone}`);
+
+  // Page 1 comes back with the errors and submits only its own fields.
+  it("keeps the settings of the other pages when an invalid value is corrected", async () => {
+    const existing = { ...AVR, volumeDisplay: "relative", tuneinPresetPosition: 4 } as AvrConfig;
+    const { setup, configStore, onConfigSaved } = createSetup({ avrs: [existing, { ...existing, zone: "zone2" }] });
+    await setup.handle(reconfigure());
+    let page = await setup.handle(new uc.UserDataResponse({ choice: "configure" }));
+    page = await setup.handle(answer(page, { port: "99999" }));
+    page = await setup.handle(answer(page, { entityNameStyle: "long" }));
+    page = await setup.handle(answer(page, { createDiracSelectEntity: "false" }));
+    expect(title(page)).toBe("Manual configuration (1/3)");
+    expect(settingIds(page)).toContain("info");
+    expect(onConfigSaved).not.toHaveBeenCalled();
+
+    const { action, titles } = await finish(setup, await setup.handle(answer(page, { port: "60128" })));
+
+    expect(action).toBeInstanceOf(uc.SetupComplete);
+    expect(titles).toEqual(["Manual configuration (2/3)", "Manual configuration (3/3)"]);
+    const saved = { port: 60128, createSensors: false, volumeDisplay: "relative", tuneinPresetPosition: 4, entityNameStyle: "long", createDiracSelectEntity: false };
+    expect(configStore.get().avrs).toEqual([expect.objectContaining({ ...saved, zone: "main" }), expect.objectContaining({ ...saved, zone: "zone2" })]);
+  });
+
+  async function saveWithZoneCount(avrs: AvrConfig[], zoneCount?: string) {
+    const { setup, configStore } = createSetup({ avrs });
+    const page1 = await setup.handle(reconfigure({ choice: "configure" }));
+    const { action } = await finish(setup, await setup.handle(answer(page1, zoneCount ? { zoneCount } : {})));
+    expect(action).toBeInstanceOf(uc.SetupComplete);
+    return zonesOf(configStore.get().avrs);
+  }
+
+  it("removes the zones beyond a lower number of zones", async () => {
+    const zones = (["main", "zone2", "zone3"] as const).map((zone) => ({ ...AVR, zone }));
+    expect(await saveWithZoneCount(zones, "1")).toEqual(["192.168.1.20 main"]);
+  });
+
+  it("leaves the zones of another AVR alone when removing zones", async () => {
+    const { setup, configStore } = createSetup({ avrs: [AVR, { ...AVR, zone: "zone2" }, OTHER_AVR, { ...OTHER_AVR, zone: "zone2" }] });
+    await setup.handle(reconfigure({ choice: "configure" }));
+    const page1 = await setup.handle(new uc.UserDataResponse({ selectedAvr: "TX-RZ50 192.168.1.20" }));
+    await finish(setup, await setup.handle(answer(page1, { zoneCount: "1" })));
+    expect(zonesOf(configStore.get().avrs).sort()).toEqual(["192.168.1.20 main", "192.168.1.21 main", "192.168.1.21 zone2"]);
+  });
+
+  it("does not drop a configured zone 3 when zone 2 is not configured and the number of zones is left as shown", async () => {
+    expect(await saveWithZoneCount([AVR, { ...AVR, zone: "zone3" }])).toContain("192.168.1.20 zone3");
+  });
+
+  it.each([
+    ["aborted", true],
+    ["left without an abort message", false]
+  ])("starts clean after a setup that was %s at the AVR selection", async (_how, abort) => {
+    const { setup } = createSetup({ avrs: [AVR, OTHER_AVR] });
+    await setup.handle(reconfigure());
+    expect(settingIds(await setup.handle(new uc.UserDataResponse({ choice: "configure" })))).toEqual(["selectedAvr"]);
+    if (abort) await setup.handle(new uc.AbortDriverSetup(uc.IntegrationSetupError.Other));
+
+    await setup.handle(reconfigure());
+    expect(settingIds(await setup.handle(new uc.UserDataResponse({ choice: "backup" })))).toContain("backup_data");
+  });
+});
+
 describe("setup wizard: the full flow", () => {
   // Reached through "Configure" outside a first setup (e.g. after a restore in the same session): after page 3 the
   // input-source and listening-mode pages follow before the configuration is saved.

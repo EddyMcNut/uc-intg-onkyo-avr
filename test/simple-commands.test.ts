@@ -1,4 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { resolveIscpCommand } from "../src/iscpCommandResolver.js";
+import { encodeSignedLevel } from "../src/numberEntities.js";
+import { avrStateManager } from "./helpers/avrState.js";
+import { testConfigStore } from "./helpers/configStore.js";
+import { testAvrContexts } from "./helpers/contexts.js";
 
 describe("simpleCommands", () => {
   it("exports ALL_SIMPLE_COMMANDS as an array", async () => {
@@ -26,5 +31,26 @@ describe("simpleCommands", () => {
 
     expect(SIMPLE_COMMANDS_MAP.LISTENING_MODE_CUSTOM_STEREO).toBeUndefined();
     expect(SIMPLE_COMMANDS_MAP.LISTENING_MODE_DIRECT_LEARNED).toBeUndefined();
+  });
+
+  it.each([
+    { prefix: "CENTER_TEMP_LEVEL", code: "CTL", min: -12, max: 12 },
+    { prefix: "SUBWOOFER_TEMP_LEVEL", code: "SWL", min: -15, max: 12 }
+  ])("$prefix sets $min to $max dB, sent in 0.5 dB steps", async ({ prefix, code, min, max }) => {
+    const { SIMPLE_COMMANDS_MAP, ALL_SIMPLE_COMMANDS } = await import("../src/simpleCommands.js");
+    const levels = ALL_SIMPLE_COMMANDS.filter((id) => id.startsWith(prefix) && id.endsWith("DB"));
+    expect(levels).toHaveLength(max - min + 1);
+    const sent = (name: string) => {
+      const [command, value] = SIMPLE_COMMANDS_MAP[`${prefix}_${name}`].split(" ");
+      return resolveIscpCommand(command, value, "main", { config: {}, stateReader: avrStateManager, avrContexts: testAvrContexts, configSource: testConfigStore });
+    };
+    for (let level = min; level <= max; level++) {
+      const name = level === 0 ? "0DB" : `${level < 0 ? "MINUS" : "PLUS"}_${Math.abs(level)}DB`;
+      expect(sent(name)).toBe(`${code}${encodeSignedLevel(level, 0.5, 2)}`);
+    }
+    expect(sent("MINUS_12DB")).toBe(`${code}-18`);
+    expect(sent("0DB")).toBe(`${code}000`);
+    expect(sent("PLUS_3DB")).toBe(`${code}+06`);
+    expect(sent("UP")).toBe(`${code}UP`);
   });
 });

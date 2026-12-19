@@ -10,7 +10,6 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { NumberAttributes, NumberCommands, NumberDeviceClasses, NumberOptions, NumberStates } from "@unfoldedcircle/integration-api";
 import { buildPhysicalAvrId } from "./configConstants.js";
 import type { IAvrInstanceLookup, IPhysicalConnectionLookup } from "./types.js";
-import { ensureEiscpConnected } from "./utils.js";
 import { NUMBER_SUFFIX } from "./sensorSuffixes.js";
 import log from "./loggers.js";
 
@@ -139,9 +138,10 @@ export class NumberEntityHandler {
       log.error("%s [%s] No AVR instance found", logSource, entity.id);
       return uc.StatusCodes.NotFound;
     }
-    const connection = this.connectionManager.getPhysicalConnection(buildPhysicalAvrId(instance.config.model, instance.config.ip));
+    const physicalAVR = buildPhysicalAvrId(instance.config.model, instance.config.ip);
+    const connection = this.connectionManager.getPhysicalConnection(physicalAVR);
     if (!connection) return uc.StatusCodes.ServiceUnavailable;
-    if (!(await ensureEiscpConnected(connection.eiscp, { model: instance.config.model, host: instance.config.ip, port: instance.config.port }, entity.id, logSource))) {
+    if (!(await this.connectionManager.ensureConnectedForCommand(physicalAVR, entity.id))) {
       return uc.StatusCodes.Timeout;
     }
 

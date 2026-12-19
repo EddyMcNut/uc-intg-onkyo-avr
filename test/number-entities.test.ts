@@ -69,7 +69,7 @@ describe("number entity definitions", () => {
 
 describe("NumberEntityHandler", () => {
   function handlerWith(eiscp: Record<string, unknown>) {
-    const connectionManager = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: { connected: true, ...eiscp } }) };
+    const connectionManager = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: { connected: true, ...eiscp } }) };
     const instances = new Map([[ZONE, { config: { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" } }]]);
     return new NumberEntityHandler(connectionManager as never, instances as never);
   }

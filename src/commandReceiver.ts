@@ -146,8 +146,8 @@ export class CommandReceiver {
     this.zoneAgnosticProcessor.updateConfig(config);
   }
 
-  public abortTuneInPreload(entityId: string): boolean {
-    return this.zoneAgnosticProcessor.abortTuneInPreload(entityId);
+  public whileTuneInPreloadStopped<T>(entityId: string, play: (wasPreloading: boolean) => Promise<T>): Promise<T> {
+    return this.zoneAgnosticProcessor.whileTuneInPreloadStopped(entityId, play);
   }
 
   private learnListeningModeFromIfa(entityId: string, argument: Record<string, string> | undefined): void {
@@ -383,7 +383,14 @@ export class CommandReceiver {
     const modeCode = avrUpdates.iscpCommand.match(/LMD([0-9A-F]{2})(?:[^0-9A-F]|$)/i)?.[1]?.toUpperCase();
     if (modeCode) this.pendingListeningModeCodes.set(entityId, modeCode);
     const aliases = Array.isArray(avrUpdates.argument) ? avrUpdates.argument : [avrUpdates.argument as string];
+    const answersSelection = this.avrContexts.forEntity(entityId)?.unansweredListeningModeSelections.delete(entityId) ?? false;
     if (aliases[0] === "undefined" || aliases[0] === "unknown") {
+      // Once only: the selection is no longer unanswered, so another "N/A" as the answer asks nothing.
+      if (answersSelection) {
+        log.info("%s [%s] the AVR did not accept the selected listening mode, asking which one is active", logSource, entityId);
+        await this.eiscpInstance.command({ zone: eventZone, command: "listening-mode", args: "query" });
+        return;
+      }
       log.info("%s [%s] listening-mode '%s', keeping current value (no re-query)", logSource, entityId, aliases[0]);
       return;
     }

@@ -9,19 +9,13 @@ it("connect returns false when no avrs configured", async () => {
   const connMgr = {
     getPhysicalConnection: () => undefined,
     createAndConnect: async () => {},
-    attemptReconnection: async () => ({ success: false }),
-    cancelScheduledReconnection: () => {},
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   };
   const avrMgr = { ensureZoneInstances: async () => {}, entries: () => [] as any[] };
 
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrMgr as any,
-    async () => {},
-    async () => {}
-  );
+  const coordinator = new ConnectCoordinator(connMgr as any, avrMgr as any, async () => {});
 
   const res = await coordinator.connect(
     { avrs: [] },
@@ -45,20 +39,14 @@ it("connect creates physical connections and zone instances when missing", async
       storedConn = fakePhysicalConn;
       return fakePhysicalConn;
     },
-    attemptReconnection: async () => ({ success: false }),
-    cancelScheduledReconnection: () => {},
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   };
 
   const avrInstances = new Map<string, any>();
 
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrInstances,
-    async (_avrEntry: string, _eiscp: any, _ctx: string) => {},
-    async () => {}
-  );
+  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, async (_avrEntry: string, _eiscp: any, _ctx: string) => {});
 
   const config = { avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] } as any;
   const res = await coordinator.connect(
@@ -82,11 +70,14 @@ it("connect handles reconnection when physical connection exists but disconnecte
     getPhysicalConnection: () => fakePhysicalConn,
     createAndConnect: async () => fakePhysicalConn,
     updateConnectionConfig: () => {},
-    attemptReconnection: async (_physicalAVR: string) => {
+    ensureConnected: async () => {
       attemptCalled = true;
-      return { success: true };
+      return true;
     },
-    cancelScheduledReconnection: () => {},
+    stateQueried: async () => {
+      queryAllCalled = true;
+    },
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   } as any;
@@ -94,14 +85,7 @@ it("connect handles reconnection when physical connection exists but disconnecte
   let queryAllCalled = false;
   const avrInstances = new Map<string, any>();
 
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrInstances,
-    async () => {},
-    async () => {
-      queryAllCalled = true;
-    }
-  );
+  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, async () => {});
 
   const config = { avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] } as any;
   const res = await coordinator.connect(

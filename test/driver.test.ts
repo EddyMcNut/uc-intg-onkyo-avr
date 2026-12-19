@@ -561,21 +561,40 @@ describe("OnkyoDriver", () => {
       expect((avrStateQuery as unknown as { avrStateQueryService: Record<string, ReturnType<typeof vi.fn>> }).avrStateQueryService.recordQueries).toHaveBeenCalledWith(["z1", "z2"]);
     });
 
-    it("skips zones in standby for non-initial queries", async () => {
+    // An AVR switched on while there was no connection does not report that by itself: a zone last known as off (or not
+    // known at all, when the AVR was unreachable at startup) kept that state after the scheduled reconnect.
+    it("queries every zone after a scheduled reconnect, also zones not known to be on", async () => {
       const driver = await createDriver();
       const eiscp: any = { connected: true };
-      const physicalAVR = "TX-RZ50_1.2.3.4";
 
-      driver.avrInstances.set("z1", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "main" } });
-      driver.avrInstances.set("z2", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2" } });
-
+      driver.avrInstances.set("z1", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", queueThreshold: 1 } });
+      driver.avrInstances.set("z2", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2", queueThreshold: 1 } });
       mockAvrStateApi.isEntityOn.mockReturnValue(false);
-
       const querySpy = vi.spyOn(driver, "queryAvrState").mockResolvedValue(undefined);
 
-      await driver.queryAllZonesState(physicalAVR, eiscp, "subscription update");
+      await driver.queryAllZonesState("TX-RZ50_1.2.3.4", eiscp, "after scheduled reconnection");
 
-      expect(querySpy).not.toHaveBeenCalled();
+      expect(querySpy.mock.calls.map(([zone]) => zone)).toEqual(["z1", "z2"]);
+    });
+
+    it("forgets the last query of an AVR's zones when its connection is lost, so a quick reconnect queries them again", async () => {
+      const avrs = [
+        { model: "TX-RZ50", ip: "1.2.3.4", zone: "main" },
+        { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2" },
+        { model: "TX-RZ50", ip: "1.2.3.5", zone: "main" }
+      ];
+      const driver = await createDriver();
+      driver.config = { avrs };
+      const { avrStateQueryService } = (await import("../src/avrStateQuery.js")) as any;
+      const { buildEntityId, buildPhysicalAvrId } = await import("../src/configConstants.js");
+      avrStateQueryService.forgetQuery.mockClear();
+
+      driver.handleAvrAvailability(buildPhysicalAvrId("TX-RZ50", "1.2.3.4"), false);
+      expect(avrStateQueryService.forgetQuery.mock.calls).toEqual([[buildEntityId("TX-RZ50", "1.2.3.4", "main")], [buildEntityId("TX-RZ50", "1.2.3.4", "zone2")]]);
+
+      avrStateQueryService.forgetQuery.mockClear();
+      driver.handleAvrAvailability(buildPhysicalAvrId("TX-RZ50", "1.2.3.4"), true);
+      expect(avrStateQueryService.forgetQuery).not.toHaveBeenCalled();
     });
 
     it("handles empty avrInstances map", async () => {

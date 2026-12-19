@@ -2,10 +2,11 @@ import { testAvrContexts } from "./helpers/contexts.js";
 import { testConfigStore } from "./helpers/configStore.js";
 import { EventEmitter } from "node:events";
 import net from "net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EiscpDriver from "../src/eiscp.js";
 import ConnectionManager from "../src/connectionManager.js";
 import { ReconnectionManager } from "../src/reconnectionManager.js";
+import ConnectCoordinator from "../src/connectCoordinator.js";
 import SubscriptionHandler from "../src/subscriptionHandler.js";
 import { AvrStateQueryService } from "../src/avrStateQuery.js";
 
@@ -136,16 +137,17 @@ describe("reconnecting while the AVR cannot be reached", () => {
   it("waits out each attempt's timeout before the next attempt, also when an attempt fails at once", async () => {
     vi.useFakeTimers();
     const { manager, eiscp } = await setUp();
+    eiscp.connected = false;
     const startedAt: number[] = [];
     eiscp.connect.mockImplementation(async () => {
       startedAt.push(Date.now());
       return { model: "TX-RZ50", host: "192.168.2.103", port: 60128 };
     });
 
-    const round = manager.attemptReconnection(AVR);
-    await vi.advanceTimersByTimeAsync(20_000);
+    const round = manager.ensureConnected(AVR, "test");
+    await vi.advanceTimersByTimeAsync(10_000); // before the first scheduled retry
 
-    await expect(round).resolves.toMatchObject({ success: false });
+    await expect(round).resolves.toBe(false);
     expect(startedAt.map((t) => t - startedAt[0])).toEqual([0, 3000, 8000]);
     expect(eiscp.connect.mock.calls.map((call) => (call as unknown[])[1])).toEqual([3000, 5000, 8000]);
     expect(eiscp.abandonConnect).toHaveBeenCalledTimes(3);
@@ -154,11 +156,12 @@ describe("reconnecting while the AVR cannot be reached", () => {
   it("callers that come while a round runs get its result instead of starting their own", async () => {
     vi.useFakeTimers();
     const { manager, eiscp } = await setUp();
+    eiscp.connected = false;
 
-    const rounds = [manager.attemptReconnection(AVR), manager.attemptReconnection(AVR), manager.attemptReconnection(AVR)];
-    await vi.advanceTimersByTimeAsync(20_000);
+    const rounds = [manager.ensureConnected(AVR, "test"), manager.ensureConnected(AVR, "test"), manager.ensureConnected(AVR, "test")];
+    await vi.advanceTimersByTimeAsync(10_000); // before the first scheduled retry
 
-    for (const round of rounds) await expect(round).resolves.toMatchObject({ success: false });
+    for (const round of rounds) await expect(round).resolves.toBe(false);
     expect(eiscp.connect).toHaveBeenCalledTimes(3);
   });
 
@@ -169,7 +172,7 @@ describe("reconnecting while the AVR cannot be reached", () => {
 
     eiscp.connected = false;
     eiscp.emit("close", true);
-    const round = manager.attemptReconnection(AVR);
+    const round = manager.ensureConnected(AVR, "test");
     await vi.advanceTimersByTimeAsync(20_000);
     await round;
     expect(availability.mock.calls).toEqual([[AVR, false]]);
@@ -207,7 +210,7 @@ describe("reconnecting while the AVR cannot be reached", () => {
           for (const entity of entities) await subscriptions.handle(entity);
         })()
       );
-      remoteConnects.push(manager.attemptReconnection(AVR));
+      remoteConnects.push(manager.ensureConnected(AVR, "test"));
       await vi.advanceTimersByTimeAsync(50);
     }
     await vi.advanceTimersByTimeAsync(20_000);
@@ -215,6 +218,76 @@ describe("reconnecting while the AVR cannot be reached", () => {
 
     // One round of three attempts (from the first Remote connect) plus the scheduled one that was already waiting.
     expect(eiscp.connect.mock.calls.length).toBeLessThanOrEqual(6);
+    reconnection.cancelAllScheduledReconnections();
+  });
+});
+
+// The Remote wakes up (or connects) while the AVR cannot be reached.
+describe("Remote wakes while the AVR cannot be reached", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const avr = (ip: string) => ({ model: "TX-RZ50", ip, port: 60128, zone: "main" });
+
+  async function wake(avrs = [avr("192.168.2.103")]) {
+    const { manager, reconnection, eiscp } = await setUp();
+    eiscp.connected = false;
+    const coordinator = new ConnectCoordinator(
+      manager,
+      new Map(),
+      vi.fn(async () => {})
+    );
+    const connect = () =>
+      coordinator.connect(
+        { avrs } as never,
+        () => () => ({ setupEiscpListener: vi.fn(), updateConfig: vi.fn() }) as never,
+        () => ({ updateConfig: vi.fn() }) as never
+      );
+    return { manager, reconnection, eiscp, connect, connecting: connect() };
+  }
+
+  it("keeps retrying after the first attempts failed, until the AVR is back", async () => {
+    const { reconnection, eiscp, connecting } = await wake();
+    await vi.advanceTimersByTimeAsync(8500);
+    await connecting;
+    expect(eiscp.connect).toHaveBeenCalledTimes(3);
+    expect(reconnection.hasScheduledReconnection(AVR)).toBe(true);
+
+    eiscp.waitForConnect.mockImplementation((async () => {
+      eiscp.connected = true;
+    }) as never);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(eiscp.connect).toHaveBeenCalledTimes(4);
+    expect(eiscp.connected).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(eiscp.connect).toHaveBeenCalledTimes(4);
+    expect(reconnection.hasScheduledReconnection(AVR)).toBe(false);
+  });
+
+  it("stops when the Remote enters standby during the first attempts, also for the AVRs still to come", async () => {
+    const { manager, reconnection, eiscp, connecting } = await wake([avr("192.168.2.103"), avr("192.168.2.104")]);
+    const createAndConnect = vi.spyOn(manager, "createAndConnect");
+    await vi.advanceTimersByTimeAsync(1000);
+    manager.cancelAllScheduledReconnections();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    await connecting;
+
+    expect(eiscp.connect).toHaveBeenCalledTimes(1);
+    expect(createAndConnect).not.toHaveBeenCalled();
+    expect(reconnection.hasScheduledReconnection(AVR)).toBe(false);
+  });
+
+  it("starts over after a standby and a new wake that follow each other during the first attempts", async () => {
+    const { manager, reconnection, eiscp, connect, connecting } = await wake();
+    await vi.advanceTimersByTimeAsync(1000);
+    manager.cancelAllScheduledReconnections();
+    const second = connect();
+    await vi.advanceTimersByTimeAsync(8500);
+    await Promise.all([connecting, second]);
+
+    expect(eiscp.connect).toHaveBeenCalledTimes(4); // one before the standby, a round of three after it
+    expect(reconnection.hasScheduledReconnection(AVR)).toBe(true);
     reconnection.cancelAllScheduledReconnections();
   });
 });

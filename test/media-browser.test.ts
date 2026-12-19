@@ -589,7 +589,8 @@ it("CommandSender silently absorbs shuffle, repeat, and browse commands", async 
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setPowerState(entityId, "on");
@@ -636,7 +637,8 @@ it("CommandSender play_media routes TuneIn preset IDs to tunein-preset", async (
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "cd");
@@ -685,7 +687,8 @@ it("CommandSender play_media routes Tidal menu IDs to NLSI", async () => {
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "cd");
@@ -717,7 +720,8 @@ it("CommandSender play_media: a title-path id with #2 selects the second item wi
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
   avrStateManager.setSource(entityId, "net");
   avrStateManager.setSubSource(entityId, "music-server");
@@ -768,7 +772,8 @@ it("CommandSender play_media routes Deezer menu IDs through XML browsing", async
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "cd");
@@ -820,7 +825,8 @@ it("CommandSender Deezer track selection uses XML browsing and sets now-playing 
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -872,7 +878,8 @@ it("CommandSender remaps stale Tidal index using title encoded in media_id", asy
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -926,7 +933,8 @@ it("CommandSender first selection after Main Tidal Menu skips pre-list command",
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -976,7 +984,8 @@ it("CommandSender in-Tidal track selection uses direct NLSI when AVR is in list 
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1028,7 +1037,8 @@ it("CommandSender in-Tidal track selection sends list before NLSI when AVR is pl
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1075,7 +1085,8 @@ it("CommandSender in-Tidal menu selection uses direct NLSI even when AVR is play
     avrStateManager,
     null,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1120,7 +1131,8 @@ it("CommandSender play_media routes Main Tidal Menu to input-selector tidal", as
     avrStateManager,
     mockReceiver,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1166,7 +1178,8 @@ it("CommandSender play_media routes TuneIn main menu through NSV0E0", async () =
     avrStateManager,
     mockReceiver,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1211,7 +1224,8 @@ it("CommandSender legacy TuneIn root relies on source selection without entering
     avrStateManager,
     {} as any,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1255,7 +1269,8 @@ it("CommandSender play_media routes Tidal Back option to RETURN", async () => {
     avrStateManager,
     mockReceiver,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1298,7 +1313,8 @@ it("CommandSender play_media: Back on the playback screen returns to the list, t
     avrStateManager,
     {} as any,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
   avrStateManager.setSource(entityId, "net");
   avrStateManager.setSubSource(entityId, "tidal");
@@ -1340,7 +1356,8 @@ it("CommandSender play_media: returning to the list after playback sends one NTC
     avrStateManager,
     {} as any,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
   avrStateManager.setSource(entityId, "net");
   avrStateManager.setSubSource(entityId, "music-server");
@@ -1388,7 +1405,8 @@ it("CommandSender play_media: Back on the playback screen returns after the seco
     avrStateManager,
     {} as any,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
   avrStateManager.setSource(entityId, "net");
   avrStateManager.setSubSource(entityId, "tunein");
@@ -1427,7 +1445,8 @@ it("CommandSender play_media routes TuneIn Back option to RETURN", async () => {
     avrStateManager,
     mockReceiver,
     testAvrContexts,
-    testMediaBrowser(avrStateManager)
+    testMediaBrowser(avrStateManager),
+    async () => true
   );
 
   avrStateManager.setSource(entityId, "net");
@@ -1471,7 +1490,8 @@ describe("CommandSender play_media with legacy network navigation", () => {
       avrStateManager,
       null,
       testAvrContexts,
-      testMediaBrowser(avrStateManager)
+      testMediaBrowser(avrStateManager),
+      async () => true
     );
     avrStateManager.setSource(entityId, "net");
     avrStateManager.setSubSource(entityId, service);

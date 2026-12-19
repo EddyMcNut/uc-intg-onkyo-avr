@@ -141,7 +141,7 @@ describe("simple commands and the select go through the same control", () => {
 
   it("the select answers Conflict while busy and shows a new option only when the AVR reports it", async () => {
     const driver = { updateEntityAttributes: vi.fn() };
-    const connection = { getPhysicalConnection: () => ({ eiscp: { connected: true } }) };
+    const connection = { getPhysicalConnection: () => ({ eiscp: { connected: true } }), ensureConnectedForCommand: async () => true };
     const instances = new Map([[ZONE, { config: { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" } }]]);
     const send = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(SELECT_OPTION_BUSY);
     const handler = new SelectEntityHandler(driver as never, connection as never, instances as never, {

@@ -40,6 +40,10 @@ function createTuneInBrowseState(): TuneInBrowseState {
 // TuneIn "My Presets" of one physical AVR. One instance lives in that AVR's AvrContext (see avrContext.ts).
 export class TuneInPresetStore {
   private readonly browseState: TuneInBrowseState = createTuneInBrowseState();
+  // Rows of My Presets received as list pages, counted from the top, and the number of rows the AVR reports for it.
+  private loadedRows = 0;
+  private totalRows: number | undefined;
+  private collectors = 0;
 
   state(): TuneInBrowseState {
     return this.browseState;
@@ -57,7 +61,9 @@ export class TuneInPresetStore {
 
   add(title: string, stationKey: string, rawLabel: string, thumbnailResolver: (state: TuneInBrowseState, title: string) => string, reportedIndex?: number): void {
     const state = this.browseState;
-    if (state.browseListFrozen) return;
+    // The freeze keeps the AVR's own ten-row updates out. A requested page (the only source of a reported index) still
+    // completes the list: a preset played before the list was loaded left it empty.
+    if (state.browseListFrozen && (reportedIndex === undefined || this.isComplete())) return;
 
     const existingPresetIndex =
       state.presetIndexByTitle.get(title) ??
@@ -76,6 +82,37 @@ export class TuneInPresetStore {
       mediaId: `tunein:preset:${presetIndex}`,
       thumbnail: thumbnailResolver(state, title)
     });
+  }
+
+  // Note a received page of My Presets. Without a reported total the page is taken as the end of the list.
+  notePage(offset: number, rows: number, total = offset + rows): void {
+    if (offset > Math.max(this.loadedRows, this.browseState.presetsByMenuIndex.size)) return; // rows before it are missing
+    this.loadedRows = Math.max(this.loadedRows, offset + rows);
+    this.totalRows = total;
+  }
+
+  // Whether the whole list was received; the ten rows the AVR shows by itself do not count as such.
+  isComplete(): boolean {
+    return this.totalRows !== undefined && this.loadedRows >= this.totalRows;
+  }
+
+  // The row to ask for next when the AVR reported more rows than received so far.
+  nextMissingRow(): number | undefined {
+    return this.totalRows !== undefined && this.loadedRows < this.totalRows ? this.loadedRows : undefined;
+  }
+
+  // Run `work`, which loads the list (the preload, or playing a preset), so that a browse can wait for it.
+  async whileCollecting<T>(work: () => Promise<T>): Promise<T> {
+    this.collectors++;
+    try {
+      return await work();
+    } finally {
+      this.collectors--;
+    }
+  }
+
+  isCollecting(): boolean {
+    return this.collectors > 0;
   }
 
   // Update the nowPlayingStation only when the candidate matches a known preset.
@@ -107,6 +144,8 @@ export class TuneInPresetStore {
   clearPresets(): void {
     this.browseState.presetsByMenuIndex.clear();
     this.browseState.presetIndexByTitle.clear();
+    this.loadedRows = 0;
+    this.totalRows = undefined;
     this.browseState.browseListFrozen = false;
   }
 

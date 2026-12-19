@@ -65,7 +65,7 @@ describe("select source marks the TuneIn entry as pending", () => {
     const state = new AvrStateManager();
     const config = { queueThreshold: -1, volumeScale: 100, avrs: [{ model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main", tuneinMenuStyle, networkNavigationMode }] };
     const eiscp = { command: vi.fn(), raw: vi.fn(), eiscpConfig: { networkNavigationMode } };
-    const sender = new CommandSender({} as any, config as any, eiscp as any, state, undefined, testAvrContexts, testMediaBrowser(state));
+    const sender = new CommandSender({} as any, config as any, eiscp as any, state, undefined, testAvrContexts, testMediaBrowser(state), async () => true);
     return { sender: sender as any, state };
   }
 

@@ -5,9 +5,9 @@ import { RemoteCommands, RemoteAttributes, RemoteStates } from "@unfoldedcircle/
 import { IPhysicalConnectionLookup, IAvrInstanceLookup, AvrStateApi, ICommandReceiver } from "./types.js";
 import { buildPhysicalAvrId } from "./configConstants.js";
 import { absoluteVolumeCommand, isRelativeVolumeDisplay } from "./volumeConversion.js";
-import { ensureEiscpConnected, delay, toHex } from "./utils.js";
+import { delay, toHex } from "./utils.js";
 import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
-import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
+import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES, sendSimpleCommand } from "./simpleCommands.js";
 import { MAX_LENGTHS, PATTERNS } from "./configConstants.js";
 import { REPORTED_INPUT_COMMAND_PREFIX, UC_REMOTE_COMMANDS } from "./remoteEntity.js";
 import { findAvrSourceId } from "./avrSourceCatalog.js";
@@ -56,7 +56,7 @@ export class remoteEntityCommandHandler {
       return uc.StatusCodes.ServiceUnavailable;
     }
 
-    if (!(await ensureEiscpConnected(physicalConnection.eiscp, { model: instance.config.model, host: instance.config.ip, port: instance.config.port }, entity.id, logSource))) {
+    if (!(await this.connectionManager.ensureConnectedForCommand(physicalAVR, entity.id))) {
       return uc.StatusCodes.Timeout;
     }
 
@@ -263,7 +263,7 @@ export class remoteEntityCommandHandler {
       case "VOCAL_DOWN":
         return this.adjustVocal(eiscp, entity, avrEntry, -1);
       default:
-        return this.handleSimpleCommand(entity, eiscp, zone, cmdId);
+        return this.handleSimpleCommand(entity, eiscp, commandReceiver, avrEntry, zone, cmdId);
     }
   }
 
@@ -317,18 +317,18 @@ export class remoteEntityCommandHandler {
     return uc.StatusCodes.Ok;
   }
 
-  private async handleSimpleCommand(entity: uc.Entity, eiscp: EiscpDriver, zone: string, cmdId: string): Promise<uc.StatusCodes> {
+  private async handleSimpleCommand(entity: uc.Entity, eiscp: EiscpDriver, commandReceiver: ICommandReceiver | undefined, avrEntry: string, zone: string, cmdId: string): Promise<uc.StatusCodes> {
     const commandStr = SIMPLE_COMMANDS_MAP[cmdId];
     if (!commandStr) {
       log.warn("%s [%s] Unknown command: %s", logSource, entity.id, cmdId);
       return uc.StatusCodes.NotImplemented;
     }
-    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entity.id.replace(REMOTE_SUFFIX, ""), eiscp, this.avrContexts);
+    const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, avrEntry, eiscp, this.avrContexts);
     if (bluetoothTx !== undefined) return bluetoothTx;
 
     const zonePrefixed = zone === "main" ? commandStr : `${zone}.${commandStr}`;
     log.info("%s [%s] executing simple command '%s' → %s", logSource, entity.id, cmdId, zonePrefixed);
-    await eiscp.command(zonePrefixed);
+    await sendSimpleCommand(eiscp, commandReceiver, avrEntry, commandStr, zonePrefixed);
     return uc.StatusCodes.Ok;
   }
 
