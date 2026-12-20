@@ -5,12 +5,12 @@ import { listServiceIdsWith } from "./networkServices.js";
 export const QUERY_DEFAULT_DELAY = 250;
 // Default timeout for TCP connection attempts (ms)
 export const CONNECTION_TIMEOUT = 3000;
-// Delay before re-querying AV info after transient format (ms)
+// Delay before re-querying AV info after a changed or transient format (ms)
 export const AV_INFO_REQUERY_DELAY = 4000;
 // Delay of the re-query when a network service starts playing (ms): the AVR reports the audio input ('NETWORK')
 // ~0.4 s after NST turned to playing (TX-RZ50, TuneIn).
 export const AV_INFO_REQUERY_PLAYBACK_DELAY = 1000;
-// Re-queries in a row while the format stays transient. NET sources (Spotify, TuneIn, ...) report 'N/A' for as long
+// Re-queries in a row while the format keeps changing or stays transient. NET sources (Spotify, TuneIn, ...) report 'N/A' for as long
 // as they do not play, so without a limit every 'N/A' reply would schedule the next query, forever.
 export const AV_INFO_REQUERY_MAX = 3;
 // How long the AVR may stay silent after a command before the connection is doubted (ms). The AVR answers almost every

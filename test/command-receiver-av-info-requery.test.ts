@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { testConfigStore } from "./helpers/configStore.js";
 import { AV_INFO_REQUERY_DELAY, AV_INFO_REQUERY_MAX, AV_INFO_REQUERY_PLAYBACK_DELAY } from "../src/constants.js";
 
-// The re-query after a transient audio format ('N/A', 'unknown', ...). On a TX-RZ50 NET sources report 'N/A' for as
+// The re-query after a changed or transient format ('N/A', 'unknown', ...). On a TX-RZ50 NET sources report 'N/A' for as
 // long as they play; when every 'N/A' reply scheduled the next query, IFAQSTN + IFVQSTN went out every 4 s for as long
 // as a NET source played.
 
@@ -20,6 +20,7 @@ async function makeReceiver() {
     setSource: vi.fn(),
     getSource: vi.fn().mockReturnValue("unknown"),
     getAudioFormat: vi.fn().mockReturnValue("unknown"),
+    setAudioFormat: vi.fn().mockReturnValue(false),
     isEntityOn: vi.fn().mockReturnValue(true),
     getEntitiesByPhysicalAvrAndSource: vi.fn().mockReturnValue([])
   };
@@ -27,15 +28,29 @@ async function makeReceiver() {
   return { receiver, eiscpMock, avrStateApiMock };
 }
 
-// Feed an IFA value the way the IFA handler does, and let the scheduled re-query (if any) fire.
+const report = (command: string, value: string, argument: Record<string, string>) => ({
+  command,
+  argument,
+  zone: "main",
+  iscpCommand: `${command}${value}`,
+  host: "1.2.3.4",
+  port: 60128,
+  model: "TX-RZ50"
+});
+
+// The AVR reports this audio input (IFA) or video output (IFV).
+const reportAudio = (receiver: any, value: string) => receiver.zoneAgnosticHandlers.IFA(report("IFA", value, { audioInputValue: value }), ENTITY, "main");
+const reportVideo = (receiver: any, value: string) => receiver.eventHandlers.IFV(report("IFV", value, { videoOutputValue: value }), ENTITY, "main");
+
+// Report an audio input and let the scheduled re-query (if any) fire.
 async function ifa(receiver: any, value: string): Promise<void> {
-  receiver.maybeScheduleAvInfoRequery(value, "main");
+  await reportAudio(receiver, value);
   await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
 }
 
 const audioQueries = (eiscpMock: any) => eiscpMock.command.mock.calls.filter(([c]: any[]) => c.command === "audio-information").length;
 
-describe("AV info re-query after a transient format", () => {
+describe("AV info re-query after a changed or transient format", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -46,7 +61,7 @@ describe("AV info re-query after a transient format", () => {
   it("re-queries audio and video info once the delay has passed", async () => {
     const { receiver, eiscpMock } = await makeReceiver();
 
-    receiver.maybeScheduleAvInfoRequery("N/A", "main");
+    await reportAudio(receiver, "N/A");
     await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY - 1);
     expect(eiscpMock.command).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -66,7 +81,7 @@ describe("AV info re-query after a transient format", () => {
   it("a burst of 'N/A' frames before the timer fires counts as one re-query", async () => {
     const { receiver, eiscpMock } = await makeReceiver();
 
-    for (let i = 0; i < 10; i++) receiver.maybeScheduleAvInfoRequery("N/A", "main");
+    for (let i = 0; i < 10; i++) await reportAudio(receiver, "N/A");
     await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
 
     expect(audioQueries(eiscpMock)).toBe(1);
@@ -74,20 +89,59 @@ describe("AV info re-query after a transient format", () => {
     expect(audioQueries(eiscpMock)).toBe(AV_INFO_REQUERY_MAX);
   });
 
-  it("a known format cancels a pending re-query and allows new ones later", async () => {
+  it("checks a changed format once more, and stops when the answer is the same", async () => {
     const { receiver, eiscpMock } = await makeReceiver();
 
-    for (let i = 0; i < AV_INFO_REQUERY_MAX; i++) await ifa(receiver, "N/A");
-    receiver.maybeScheduleAvInfoRequery("N/A", "main"); // limit reached: nothing scheduled
     await ifa(receiver, "PCM");
-    expect(audioQueries(eiscpMock)).toBe(AV_INFO_REQUERY_MAX);
+    expect(audioQueries(eiscpMock)).toBe(1);
+    await ifa(receiver, "PCM"); // the answer
+    await ifa(receiver, "PCM");
+    expect(audioQueries(eiscpMock)).toBe(1);
 
-    receiver.maybeScheduleAvInfoRequery("unknown", "main");
-    await ifa(receiver, "Dolby Atmos"); // arrives within the delay: the pending re-query is cancelled
-    expect(audioQueries(eiscpMock)).toBe(AV_INFO_REQUERY_MAX);
+    await ifa(receiver, "Dolby Atmos");
+    expect(audioQueries(eiscpMock)).toBe(2);
+  });
 
-    await ifa(receiver, "N/A");
-    expect(audioQueries(eiscpMock)).toBe(AV_INFO_REQUERY_MAX + 1);
+  it("a video change asks for audio and video, also when the audio format is known and unchanged", async () => {
+    const { receiver, eiscpMock } = await makeReceiver();
+    await ifa(receiver, "PCM");
+    await ifa(receiver, "PCM");
+    eiscpMock.command.mockClear();
+
+    await reportVideo(receiver, "4K(0x0)");
+    await reportVideo(receiver, "4K(0x0)"); // the AVR sends its answers twice
+    await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
+
+    expect(eiscpMock.command.mock.calls.map(([c]: any[]) => c.command)).toEqual(["audio-information", "video-information"]);
+  });
+
+  it("stops when the video info is different in every answer", async () => {
+    const { receiver, eiscpMock } = await makeReceiver();
+    await ifa(receiver, "PCM");
+    await ifa(receiver, "PCM");
+    eiscpMock.command.mockClear();
+
+    for (let i = 0; i < 20; i++) {
+      await reportAudio(receiver, "PCM");
+      await reportVideo(receiver, `resolution ${i}`);
+      await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
+    }
+
+    expect(audioQueries(eiscpMock)).toBe(AV_INFO_REQUERY_MAX);
+  });
+
+  // Right after a listening-mode change the AVR can still answer with the format from before it.
+  it("checks the first answer after a listening-mode change once more, also when it is the old format", async () => {
+    const { receiver, eiscpMock } = await makeReceiver();
+    await ifa(receiver, "PCM");
+    await ifa(receiver, "PCM");
+
+    const lmd = { command: "listening-mode", argument: ["stereo"], zone: "main", iscpCommand: "LMD00", host: "1.2.3.4", port: 60128, model: "TX-RZ50" };
+    await receiver.eventHandlers["listening-mode"](lmd, ENTITY, "main");
+    eiscpMock.command.mockClear();
+    await ifa(receiver, "PCM");
+
+    expect(audioQueries(eiscpMock)).toBe(1);
   });
 
   it("an input change allows new re-queries after the limit was reached", async () => {
@@ -109,7 +163,7 @@ describe("AV info re-query after a transient format", () => {
     const { receiver, eiscpMock, avrStateApiMock } = await makeReceiver();
     avrStateApiMock.getSource.mockReturnValue("net");
 
-    receiver.maybeScheduleAvInfoRequery("N/A", "main");
+    await reportAudio(receiver, "N/A");
     const sameInput = { command: "input-selector", argument: ["net"], zone: "main", iscpCommand: "SLI2B", host: "1.2.3.4", port: 60128, model: "TX-RZ50" };
     await receiver.eventHandlers["input-selector"](sameInput, ENTITY, "main");
     await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
@@ -157,6 +211,8 @@ describe("AV info re-query after a transient format", () => {
   it("the start of playback does not query when the format is already known", async () => {
     const { receiver, eiscpMock } = await makeReceiver();
     await ifa(receiver, "NETWORK");
+    await ifa(receiver, "NETWORK");
+    eiscpMock.command.mockClear();
 
     await receiver.zoneAgnosticHandlers.NST({ command: "NST", argument: "playing", zone: "main", iscpCommand: "NSTPxx1", host: "1.2.3.4", port: 60128, model: "TX-RZ50" }, ENTITY, "main");
     await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY);
@@ -167,7 +223,7 @@ describe("AV info re-query after a transient format", () => {
   it("cleanup cancels a pending re-query", async () => {
     const { receiver, eiscpMock } = await makeReceiver();
 
-    receiver.maybeScheduleAvInfoRequery("N/A", "main");
+    await reportAudio(receiver, "N/A");
     receiver.cleanup();
     await vi.advanceTimersByTimeAsync(AV_INFO_REQUERY_DELAY * 2);
 

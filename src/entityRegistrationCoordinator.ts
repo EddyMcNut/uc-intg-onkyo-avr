@@ -6,6 +6,7 @@ import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import { isTunerPresetModeEnabled } from "./configConstants.js";
 import type { NumberEntityHandler } from "./numberEntities.js";
+import { SOUND_SELECTS, SOUND_SWITCHES, hasSoundEntity, type SoundSwitchHandler } from "./soundSettings.js";
 
 export interface EntityRegistration {
   enabled: (config: AvrConfig) => boolean;
@@ -22,6 +23,9 @@ export interface EntityRegistrationCoordinatorDependencies {
   diracHandler: SelectEntityHandler;
   bluetoothTxHandler: SelectEntityHandler;
   numberHandler: NumberEntityHandler;
+  soundSwitchHandler: SoundSwitchHandler;
+  // The handler of each sound select entity, by entity suffix.
+  soundSelectHandlers: ReadonlyMap<string, SelectEntityHandler>;
   remoteEntityCommandHandler: remoteEntityCommandHandler;
   sharedCommandHandler: (entity: uc.Entity, command: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>;
   registerEntity: (entity: uc.Entity, entityId: string) => void;
@@ -104,7 +108,18 @@ export class EntityRegistrationCoordinator {
         // Extra entities next to the sensors; the eISCP commands they send are the main zone's.
         enabled: (c) => c.createNumberEntities !== false && c.zone === "main",
         create: () => d.entityRegistrar.createNumberEntities(entityId, d.numberHandler.handle.bind(d.numberHandler))
-      }
+      },
+      ...SOUND_SWITCHES.map((setting): EntityRegistration => ({
+        enabled: (c) => hasSoundEntity(setting, c),
+        create: () => d.entityRegistrar.createSoundSwitchEntity(setting, entityId, d.soundSwitchHandler.handle.bind(d.soundSwitchHandler))
+      })),
+      ...SOUND_SELECTS.map((setting): EntityRegistration => ({
+        enabled: (c) => hasSoundEntity(setting, c),
+        create: () => {
+          const handler = d.soundSelectHandlers.get(setting.suffix)!;
+          return d.entityRegistrar.createSoundSelectEntity(setting, entityId, handler.handle.bind(handler));
+        }
+      }))
     ];
   }
 

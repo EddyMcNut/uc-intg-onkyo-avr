@@ -133,3 +133,13 @@ it("queryAvrState handles command errors gracefully", async () => {
 
   await expect(avrStateQueryService.queryAvrState(eid, mock, "main", "error test")).resolves.toBeUndefined();
 });
+
+it("queryAvrState asks the extra commands after the fixed set", async () => {
+  const { AvrStateQueryService } = await import("../src/avrStateQuery.js");
+  const command = vi.fn(async (_input: { command: string }) => {});
+  await new AvrStateQueryService().queryAvrState("qa-extra", { command, eiscpConfig: {} } as never, "main", "test", 1, ["music-optimizer", "late-night"]);
+  expect(command.mock.calls.slice(12).map(([input]) => input)).toEqual([
+    { zone: "main", command: "music-optimizer", args: "query" },
+    { zone: "main", command: "late-night", args: "query" }
+  ]);
+});

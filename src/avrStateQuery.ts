@@ -45,7 +45,8 @@ export class AvrStateQueryService {
   }
 
   // Send the full set of EISCP state-query commands for one AVR zone. Includes debounce: returns early if the entity was queried too recently.
-  async queryAvrState(entityId: string, eiscpInstance: EiscpDriver, zone: string, context: string, queueThreshold?: number): Promise<void> {
+  // `extraCommands`: further commands to query, after the fixed set (the sound settings this zone has entities for).
+  async queryAvrState(entityId: string, eiscpInstance: EiscpDriver, zone: string, context: string, queueThreshold?: number, extraCommands: readonly string[] = []): Promise<void> {
     if (!eiscpInstance || !zone || !entityId) return;
 
     if (!this.shouldQuery(entityId)) {
@@ -82,6 +83,10 @@ export class AvrStateQueryService {
       if (zone === "main") {
         await delay(threshold);
         await eiscpInstance.command({ zone, command: BLUETOOTH_TX_COMMAND, args: "query" });
+      }
+      for (const command of extraCommands) {
+        await delay(threshold);
+        await eiscpInstance.command({ zone, command, args: "query" });
       }
     } catch (err) {
       log.warn(`${logSource} [%s] Failed to query AVR state (%s):`, entityId, context, err);

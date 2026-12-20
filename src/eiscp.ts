@@ -514,6 +514,8 @@ export class EiscpDriver extends EventEmitter {
   // Drop a command when the transport is still pacing a previous send. This is
   // used for repeat-style commands such as volume up/down, where queuing stale
   // requests would continue changing the AVR after the button is released.
+  // Returns once the command is accepted, not after the pause that follows it: the caller answers the Remote with it,
+  // and a held button repeats only after that answer. The pause itself still holds for the next command.
   async rawIfAvailable(data: string): Promise<boolean> {
     if (!data) {
       throw new Error("No data provided");
@@ -533,7 +535,7 @@ export class EiscpDriver extends EventEmitter {
       return false;
     }
     log.debug("%s Accepting paced raw command %s", logSource, data);
-    await this.enqueueSend(data);
+    this.enqueueSend(data).catch((err) => log.warn("%s Paced raw command %s was not sent: %s", logSource, data, err));
     return true;
   }
 

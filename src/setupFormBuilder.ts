@@ -68,6 +68,62 @@ const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: { id
     ],
     description:
       "Creates settable entities (slider or −/+) for bass, treble, vocal level, and the temporary center and subwoofer levels, next to the existing sensors. Needs Remote firmware 2.13.0 or newer."
+  },
+  createMusicOptimizerSwitchEntity: {
+    label: "Create Music Optimizer switch entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a switch entity to turn Music Optimizer on or off. Only works if your AVR model has Music Optimizer."
+  },
+  createCinemaFilterSwitchEntity: {
+    label: "Create Cinema Filter switch entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a switch entity to turn Cinema Filter on or off. Only works if your AVR model has Cinema Filter."
+  },
+  createDynamicEqSwitchEntity: {
+    label: "Create Audyssey Dynamic EQ switch entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a switch entity to turn Audyssey Dynamic EQ on or off. Only works if your AVR model has Audyssey Dynamic EQ."
+  },
+  createLoudnessManagementSwitchEntity: {
+    label: "Create Loudness Management switch entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a switch entity to turn Loudness Management on or off. Only works if your AVR model has Loudness Management."
+  },
+  createDolbyVolumeSelectEntity: {
+    label: "Create Dolby Volume select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a select entity with the options Off, Low / On, Mid and High. Only works if your AVR model has Dolby Volume."
+  },
+  createDynamicVolumeSelectEntity: {
+    label: "Create Audyssey Dynamic Volume select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a select entity with the options Off, Light, Medium and Heavy. Only works if your AVR model has Audyssey Dynamic Volume."
+  },
+  createLateNightSelectEntity: {
+    label: "Create Late Night select entity?",
+    items: [
+      { id: "true", label: "Yes (default)" },
+      { id: "false", label: "No" }
+    ],
+    description: "Creates a select entity for Late Night. Its options follow the Dolby format that is playing. Only works if your AVR model has Late Night."
   }
 };
 

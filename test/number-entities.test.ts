@@ -177,6 +177,8 @@ describe("registration (opt-in, next to everything that is there already)", () =
       diracHandler: handler,
       bluetoothTxHandler: handler,
       numberHandler: handler,
+      soundSwitchHandler: handler,
+      soundSelectHandlers: new Map(),
       remoteEntityCommandHandler: handler,
       sharedCommandHandler: vi.fn(),
       registerEntity: (entity: uc.Entity) => registered.push(entity.id),
@@ -193,6 +195,13 @@ describe("registration (opt-in, next to everything that is there already)", () =
       createRemoteEntity: true,
       createTunerPresets: "alphabetical",
       createDiracSelectEntity: true,
+      createMusicOptimizerSwitchEntity: false,
+      createCinemaFilterSwitchEntity: false,
+      createDynamicEqSwitchEntity: false,
+      createLoudnessManagementSwitchEntity: false,
+      createDolbyVolumeSelectEntity: false,
+      createDynamicVolumeSelectEntity: false,
+      createLateNightSelectEntity: false,
       ...overrides
     };
     coordinator.register(

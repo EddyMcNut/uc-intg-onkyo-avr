@@ -22,6 +22,8 @@ import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
 import { ChangedOnlyIntegrationAPI } from "./changedOnlyIntegrationApi.js";
 import { NumberEntityHandler } from "./numberEntities.js";
+import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SoundSwitchHandler, soundSelectSpec, soundSettingCommands } from "./soundSettings.js";
+import { supportsToggleItem } from "./remoteFirmware.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, type AvrStateApi } from "./types.js";
 import { AvrContextRegistry } from "./avrContext.js";
@@ -74,6 +76,8 @@ export default class Driver {
   private diracHandler: SelectEntityHandler;
   private bluetoothTxHandler: SelectEntityHandler;
   private numberHandler: NumberEntityHandler;
+  private readonly soundSwitchHandler: SoundSwitchHandler;
+  private readonly soundSelectHandlers: ReadonlyMap<string, SelectEntityHandler>;
   private remoteEntityCommandHandler: remoteEntityCommandHandler;
   private subscriptionHandler: SubscriptionHandler;
   private connectCoordinator: ConnectCoordinator;
@@ -162,6 +166,18 @@ export default class Driver {
       showOnlyAvrReports: true
     });
     this.numberHandler = new NumberEntityHandler(this.connectionManager, this.avrInstances);
+    this.soundSwitchHandler = new SoundSwitchHandler(this.connectionManager, this.avrInstances);
+    this.soundSelectHandlers = new Map(
+      SOUND_SELECTS.map((setting) => [
+        setting.suffix,
+        new SelectEntityHandler(
+          this.driver,
+          this.connectionManager,
+          this.avrInstances,
+          soundSelectSpec(setting, (avrEntry) => (setting.command === LATE_NIGHT_COMMAND ? this.avrContexts.forEntity(avrEntry)?.lateNightOptions : undefined))
+        )
+      ])
+    );
     this.remoteEntityCommandHandler = new remoteEntityCommandHandler(this.driver, this.connectionManager, this.avrInstances, this.avrStateApi, this.avrContexts);
     this.subscriptionHandler = new SubscriptionHandler(this.connectionManager, this.avrInstances, this.avrStateQuery);
     this.entityPublisher = new EntityPublisher({
@@ -294,6 +310,8 @@ export default class Driver {
       diracHandler: this.diracHandler,
       bluetoothTxHandler: this.bluetoothTxHandler,
       numberHandler: this.numberHandler,
+      soundSwitchHandler: this.soundSwitchHandler,
+      soundSelectHandlers: this.soundSelectHandlers,
       remoteEntityCommandHandler: this.remoteEntityCommandHandler,
       sharedCommandHandler: this.sharedCmdHandler.bind(this),
       registerEntity: (entity, avrEntry) => this.entityPublisher.registerEntity(entity, avrEntry),
@@ -378,6 +396,8 @@ export default class Driver {
       return this.runEventHandler("Connect", async () => {
         log.info(`${logSource} ===== CONNECT EVENT RECEIVED =====`);
         log.info(`${logSource} Driver version: ${this.driverVersion}`);
+        // Not awaited: connecting the AVRs does not depend on it.
+        void this.offerPowerSwitch();
         await this.handleConnect();
       });
     });
@@ -410,7 +430,7 @@ export default class Driver {
     const queueThreshold = instance?.config.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD;
 
     // Delegate to query service (includes its own debounce guard)
-    await this.avrStateQuery.queryAvrState(avrEntry, eiscp, zone, context, queueThreshold);
+    await this.avrStateQuery.queryAvrState(avrEntry, eiscp, zone, context, queueThreshold, instance ? soundSettingCommands(instance.config) : []);
   }
 
   // Query state for all zones of a physical AVR after it was (re)connected. Also zones last known as off, or not known
@@ -453,6 +473,22 @@ export default class Driver {
       ip: n.ip,
       port: n.port
     };
+  }
+
+  // Give the page of the remote entities a power switch if the Remote's firmware knows that item.
+  private async offerPowerSwitch(): Promise<void> {
+    try {
+      const { os } = await this.driver.getRemoteVersion();
+      const supported = supportsToggleItem(os);
+      log.info("%s Remote firmware %s, power switch on the remote entity page: %s", logSource, os ?? "unknown", supported ? "yes" : "no");
+      if (supported === this.entityRegistrar.remoteSupportsToggleItem) return;
+      this.entityRegistrar.remoteSupportsToggleItem = supported;
+      for (const avrConfig of this.config.avrs ?? []) {
+        if (avrConfig.createRemoteEntity === true) this.entityPublisher.updateRemoteEntity(avrConfig);
+      }
+    } catch (err) {
+      log.warn("%s Could not ask the Remote's firmware version, the remote entity page keeps its current power control: %s", logSource, err);
+    }
   }
 
   private async handleConnect() {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { soundSettingCommands } from "../src/soundSettings.js";
 
 function makeMockEiscp(connected = true) {
   return {
@@ -90,7 +91,7 @@ it("handle queries AVR state when connected", async () => {
 
   await handler.handle(eid);
 
-  expect(querySpy).toHaveBeenCalledWith(eid, mockEiscp, "main", "on subscribe", 100);
+  expect(querySpy).toHaveBeenCalledWith(eid, mockEiscp, "main", "on subscribe", 100, soundSettingCommands({ zone: "main" }));
 });
 
 // A connection manager stand-in for an AVR that is not connected; `reconnected` is what ensureConnected resolves to.
@@ -165,5 +166,5 @@ it.each(["_tuner_presets", "_input_selector", "_remote", "_volume_sensor", "_lis
 
   await handler.handle(`${zone}${suffix}`);
 
-  expect(querySpy).toHaveBeenCalledWith(zone, mockEiscp, "main", "on subscribe", 100);
+  expect(querySpy).toHaveBeenCalledWith(zone, mockEiscp, "main", "on subscribe", 100, soundSettingCommands({ zone: "main" }));
 });

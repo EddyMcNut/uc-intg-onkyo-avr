@@ -39,6 +39,8 @@ _note: the default button mapping and UI pages are only created when the remote 
 
 ![](/screenshots/remote-entity-p4.jpg)
 
+With Remote firmware 2.15.0 or higher, the first page has a power switch that shows whether the AVR is on, instead of the power icon in the first screenshot. A remote entity you added earlier keeps its pages: to get the switch, remove the remote entity and add it again, or add a toggle to the page yourself in the Web Configurator.
+
 ### Reconfigure
 
 You can enable or disable the creation of the remote entity by **reconfiguring** the integration.

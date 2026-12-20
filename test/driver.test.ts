@@ -43,7 +43,9 @@ const h = vi.hoisted(() => {
         handlers[event] = handler;
       }),
       getConfigDirPath: vi.fn(() => "/fake/config/dir"),
+      getRemoteVersion: vi.fn(async (): Promise<{ os?: string }> => ({ os: "2.14.0" })),
       addAvailableEntity: vi.fn(),
+      updateAvailableEntity: vi.fn((_entity: { id: string }) => true),
       getAvailableEntities: vi.fn(() => ({
         contains: vi.fn((id: string) => h.availableEntityIds.has(id)),
         removeEntity: vi.fn((id: string) => h.availableEntityIds.delete(id))
@@ -71,6 +73,9 @@ const h = vi.hoisted(() => {
       createTunerPresetsSelectEntity: vi.fn(() => ({ id: "tuner_presets_entity" })),
       createDiracSelectEntity: vi.fn(() => ({ id: "dirac_entity" })),
       createNumberEntities: vi.fn(() => [{ id: "number_entity" }]),
+      createSoundSwitchEntity: vi.fn(() => ({ id: "sound_switch_entity" })),
+      createSoundSelectEntity: vi.fn(() => ({ id: "sound_select_entity" })),
+      remoteSupportsToggleItem: false,
       createBluetoothTxSelectEntity: vi.fn(() => ({ id: "bluetooth_tx_entity" })),
       createRemoteEntity: vi.fn(() => ({ id: "remote_entity" })),
       getListeningModeOptions: vi.fn(() => ["option1"]),
@@ -392,6 +397,33 @@ describe("OnkyoDriver", () => {
       expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Disconnected);
     });
 
+    it("gives the remote entity a power switch once the Remote reports a firmware that shows it, and only replaces it then", async () => {
+      const avr = { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", createRemoteEntity: true };
+      mockConfigStore.load.mockReturnValue({ avrs: [avr], logLevel: "info" });
+      mockEntityRegistrar.remoteSupportsToggleItem = false;
+      const driver = await createDriver();
+      mockEntityRegistrar.createRemoteEntity.mockClear();
+
+      await driver.offerPowerSwitch(); // 2.14.0
+      expect(mockEntityRegistrar.createRemoteEntity).not.toHaveBeenCalled();
+
+      mockDriver.getRemoteVersion.mockResolvedValueOnce({ os: "2.15.0" }).mockResolvedValueOnce({ os: "2.15.0" });
+      await driver.offerPowerSwitch();
+      await driver.offerPowerSwitch();
+      expect(mockEntityRegistrar.remoteSupportsToggleItem).toBe(true);
+      expect(mockEntityRegistrar.createRemoteEntity).toHaveBeenCalledTimes(1);
+      // updateAvailableEntity sends the Remote the new definition; adding it again would not.
+      expect(mockDriver.updateAvailableEntity.mock.calls.map(([entity]) => entity.id)).toEqual(["remote_entity"]);
+
+      mockDriver.getRemoteVersion.mockRejectedValueOnce(new Error("timeout"));
+      await driver.offerPowerSwitch();
+      expect(mockEntityRegistrar.remoteSupportsToggleItem).toBe(true);
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("firmware version"), expect.any(String), expect.any(Error));
+
+      mockEntityRegistrar.remoteSupportsToggleItem = false;
+      mockConfigStore.load.mockImplementation(() => ({ avrs: [], logLevel: "info" }));
+    });
+
     it("ExitStandby event calls handleConnect", async () => {
       await createDriver();
 
@@ -517,7 +549,8 @@ describe("OnkyoDriver", () => {
         eiscp,
         "zone2",
         "test",
-        200
+        200,
+        []
       );
     });
 
@@ -535,7 +568,8 @@ describe("OnkyoDriver", () => {
         eiscp,
         "main",
         "test",
-        100
+        100,
+        []
       );
     });
   });

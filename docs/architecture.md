@@ -61,7 +61,7 @@ sequenceDiagram
 
 The same pattern, an event-triggered follow-up with a cap, is used elsewhere:
 
-- AV info re-query (`CommandReceiver`): after a transient format such as `N/A`, at most 3 in a row.
+- AV info re-query (`CommandReceiver`): audio and video are both asked once more 4 s after either of them changed, or while the audio format is transient such as `N/A`; a report that changes nothing ends it, and at most 3 in a row.
 - AVR info document (NRI, `AvrInfoRefresh`): asked once at connect or setup save; asked again after 10 s only by an AVR that did not answer or whose answer still changed presets, inputs or settings (some AVRs first report an incomplete preset list), at most twice.
 
 ## Configuration and zones
@@ -180,7 +180,7 @@ The command result means that the command was accepted or queued. The authoritat
 - `Driver` — integration entry point and lifecycle orchestration.
 - `SetupHandler` — setup UI and configuration flow.
 - `EntityRegistrationCoordinator` — applies entity-registration policy.
-- `EntityRegistrar` — builds media players, sensors, selects and remotes.
+- `EntityRegistrar` — builds media players, sensors, selects, numbers, switches and remotes.
 - `EntityPublisher` — (re-)registers entities and pushes option lists (input sources, tuner presets).
 - `AvrInfoApplier` — applies an AVR info reply: stores resolved settings, updates the entities that carry them.
 - `AvrInfoRefresh` — when to ask the AVR info (NRI) again: only while an AVR did not answer or its answer still changed something, at most twice.
@@ -206,6 +206,8 @@ The command result means that the command was accepted or queued. The authoritat
 - `learnedSimpleCommands.ts` — simple commands for the names learned from the AVR, on top of the fixed ones in `simpleCommands.ts`. Input commands are stored per AVR in the config (`inputCommands`) so an earlier name keeps working after a rename; listening mode commands follow from the learned modes in `listeningModes`. `EntityPublisher.publishLearnedCommands()` adds new ones to the media player and remote entity, `EiscpDriver.learnedSimpleCommand()` sends them.
 - `BluetoothTxControl` (`bluetoothTransmitter.ts`, one per AVR in its `AvrContext`) — the Bluetooth transmitter setting (setup command `sBTC`): one change at a time, confirmed by asking the AVR right after the change (queue threshold) and then every second (at most 4 checks), since the AVR reports no change by itself; used by its select entity and its simple commands.
 - `NumberEntityHandler` — the optional number entities (tone, vocal, temporary center and subwoofer level): `NUMBER_SETTINGS` in `numberEntities.ts` holds each one's range, step and eISCP encoding; reports reach them through `CommandReceiver`, next to the sensors of the same values.
+- `soundSettings.ts` — the optional sound switch entities (`SoundSwitchHandler`) and sound select entities (`SelectEntityHandler` with `soundSelectSpec`): `SOUND_SWITCHES` and `SOUND_SELECTS` hold each one's command and options. They show only what the AVR reports, so each change is followed by one query; the state query asks only the settings a zone has entities for. The Late Night options follow the audio format in the IFA reports (`AvrContext.lateNightOptions`).
+- `remoteFirmware.ts` — what the connected Remote's firmware supports. `Driver` asks the version on each connect; from 2.15.0 the remote entity's page gets a power switch, older firmware keeps the power icon.
 
 ### Protocol / pure-function layer
 

@@ -35,6 +35,7 @@ import {
 } from "./mediaBrowser.js";
 import { createMenuBrowseHandler } from "./menuBrowseHandler.js";
 import { createNumberEntities } from "./numberEntities.js";
+import { createSoundSelectEntity, createSoundSwitchEntity, type SoundSelect, type SoundSetting } from "./soundSettings.js";
 import { createPathNavigationContext, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { tidalStore } from "./tidalBrowserStore.js";
 import { deezerStore } from "./deezerBrowserStore.js";
@@ -66,6 +67,9 @@ type EntityBrowseHandler = {
 
 export default class EntityRegistrar {
   private readonly browseHandlers: EntityBrowseHandler[];
+  // Whether the Remote knows the toggle item on a remote entity's page (see remoteFirmware.ts). Until it said so, the
+  // page has the power icon that every firmware shows.
+  remoteSupportsToggleItem = false;
 
   constructor(
     private readonly avrStateApi: AvrStateApi,
@@ -433,7 +437,14 @@ export default class EntityRegistrar {
 
   // Remote entity — optional (createRemoteEntity config)
   createRemoteEntity(avrEntry: string, cmdHandler?: CmdHandlerFn): uc.Remote {
-    return buildRemoteEntity(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler, this.getReportedRemoteInputNames(avrEntry), this.getLearnedSimpleCommands(avrEntry));
+    return buildRemoteEntity(
+      avrEntry,
+      this.getDisplayBaseName(avrEntry),
+      cmdHandler,
+      this.getReportedRemoteInputNames(avrEntry),
+      this.getLearnedSimpleCommands(avrEntry),
+      this.remoteSupportsToggleItem
+    );
   }
 
   // Simple commands for the names learned from the AVR, offered by the media player and the remote entity.
@@ -457,6 +468,15 @@ export default class EntityRegistrar {
   // Number entities for tone and levels — optional (createNumberEntities config), see numberEntities.ts.
   createNumberEntities(avrEntry: string, cmdHandler: (entity: uc.Entity, cmdId: string, params?: { [key: string]: string | number | boolean }) => Promise<uc.StatusCodes>): uc.Entity[] {
     return createNumberEntities(avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
+  }
+
+  // Sound setting switches and selects — optional (a config option for each), see soundSettings.ts.
+  createSoundSwitchEntity(setting: SoundSetting, avrEntry: string, cmdHandler: uc.CommandHandler): uc.Switch {
+    return createSoundSwitchEntity(setting, avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
+  }
+
+  createSoundSelectEntity(setting: SoundSelect, avrEntry: string, cmdHandler: uc.CommandHandler): Select {
+    return createSoundSelectEntity(setting, avrEntry, this.getDisplayBaseName(avrEntry), cmdHandler);
   }
 
   // Bluetooth transmitter select entity — optional (createBluetoothTxSelectEntity config), see bluetoothTransmitter.ts.

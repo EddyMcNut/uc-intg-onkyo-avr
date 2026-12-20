@@ -60,6 +60,15 @@ export class EntityPublisher {
     this.registerEntity(this.d.entityRegistrar.createRemoteEntity(avrEntry, handler), avrEntry);
   }
 
+  // Replace the remote entity and tell the Remote (entity_available): it keeps the definition it read before, also when
+  // the user removes the entity and adds it again, so a page that changed while connected would not reach it.
+  updateRemoteEntity(avrConfig: AvrConfig): void {
+    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
+    const handler = this.d.remoteEntityCommandHandler.handle.bind(this.d.remoteEntityCommandHandler);
+    const entity = this.d.entityRegistrar.createRemoteEntity(avrEntry, handler);
+    if (this.d.driver.updateAvailableEntity(entity)) log.info("%s [%s] Remote told about the updated entity: %s", logSource, avrEntry, entity.id);
+  }
+
   // Offer simple commands learned since the entities were registered. Only adds, and tells the Remote only when there is
   // something new: a Remote that supports it then updates the entity, an older one when it loads the entities again.
   publishLearnedCommands(avrConfig: AvrConfig): void {

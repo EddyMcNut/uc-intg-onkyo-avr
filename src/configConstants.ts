@@ -234,7 +234,14 @@ export const ENTITY_OPTIONS = {
   createTunerPresets: tunerPresetOption("alphabetical"),
   createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
   createBluetoothTxSelectEntity: booleanOption("createBluetoothTxSelectEntity", true),
-  createNumberEntities: booleanOption("createNumberEntities", true)
+  createNumberEntities: booleanOption("createNumberEntities", true),
+  createMusicOptimizerSwitchEntity: booleanOption("createMusicOptimizerSwitchEntity", true),
+  createCinemaFilterSwitchEntity: booleanOption("createCinemaFilterSwitchEntity", true),
+  createDynamicEqSwitchEntity: booleanOption("createDynamicEqSwitchEntity", true),
+  createLoudnessManagementSwitchEntity: booleanOption("createLoudnessManagementSwitchEntity", true),
+  createDolbyVolumeSelectEntity: booleanOption("createDolbyVolumeSelectEntity", true),
+  createDynamicVolumeSelectEntity: booleanOption("createDynamicVolumeSelectEntity", true),
+  createLateNightSelectEntity: booleanOption("createLateNightSelectEntity", true)
 };
 
 export type EntityOptionKey = keyof typeof ENTITY_OPTIONS;
@@ -334,7 +341,9 @@ export interface AvrConfig extends StoredEntityOptions {
   adjustVolumeDispl?: boolean; // true = use 0.5 dB steps (×2 / ÷2), false = direct EISCP value
   entityNameStyle?: EntityNameStyle; // long = include host/ip in visible names, short = omit host/ip
   // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createBluetoothTxSelectEntity,
-  // createNumberEntities: see ENTITY_OPTIONS
+  // createNumberEntities, createMusicOptimizerSwitchEntity, createCinemaFilterSwitchEntity, createDynamicEqSwitchEntity,
+  // createLoudnessManagementSwitchEntity, createDolbyVolumeSelectEntity,
+  // createDynamicVolumeSelectEntity, createLateNightSelectEntity: see ENTITY_OPTIONS
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode

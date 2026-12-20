@@ -9,6 +9,7 @@ import { createMenuBrowseState, type MenuBrowseOption, type MenuBrowseState } fr
 import { physicalAvrIdFromEntityId } from "./configConstants.js";
 import { NetPathTracker } from "./netPathTracker.js";
 import { BluetoothTxControl } from "./bluetoothTransmitter.js";
+import type { SoundOptions } from "./soundSettings.js";
 import { NetMenuControl } from "./netMenuControl.js";
 
 export class AvrContext {
@@ -31,6 +32,8 @@ export class AvrContext {
   readonly netMenu = new NetMenuControl();
   // Changes of the Bluetooth transmitter setting, one at a time (see bluetoothTransmitter.ts).
   readonly bluetoothTx = new BluetoothTxControl();
+  // The Late Night options for the format playing in the main zone; unset until the AVR reported one.
+  lateNightOptions: SoundOptions | undefined;
   // Zone entity ids with a listening mode selection the AVR has not answered yet (see listeningModeSelection.ts).
   readonly unansweredListeningModeSelections = new Set<string>();
 

@@ -13,7 +13,7 @@ You use this integration at your own risk.
 
 ## Prerequisites
 
-_If your AVR has been disconnected from power, it could be that you first have to switch on your AVR manually one time before network commands work again (depends on the model), waking up after STANDBY should then work again._
+_If your AVR has been disconnected from power, it could be that you first have to switch on your AVR manually one time before network commands work again (depends on the model), waking up after STANDBY then works again._
 
 - Your AVR(s) needs a fixed IP address.
 - Your AVR(s) needs to be connected to the same network as you UC Remote (if AVR IP is 192.168.1.x then UC Remote IP must also start with 192.168.1).
@@ -75,13 +75,17 @@ Example activities:
 
 [Slider](./docs/volume.md#slider)
 
-## Sensor, Select, Number and Remote entities
+## Entities
 
 [Sensors](./docs/sensor.md)
 
 [Selects](./docs/select.md)
 
 [Numbers](./docs/number.md)
+
+[Switches](./docs/switch.md#sound-setting-switches)
+
+[Toggles](./docs/switch.md#add-a-toggle-to-an-activity)
 
 [Remote](./docs/remote.md)
 

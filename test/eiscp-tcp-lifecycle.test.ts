@@ -271,6 +271,26 @@ describe("EiscpDriver TCP lifecycle", () => {
     await closeServer(server);
   });
 
+  it("accepts a volume step without waiting for the pause after it, and drops steps within that pause", async () => {
+    const received: string[] = [];
+    const { server, port } = await startServer((socket) => socket.on("data", (data) => received.push(data.toString("latin1"))));
+    const driver = new EiscpDriver({ model: "TX-RZ50", host: "127.0.0.1", port, sendDelay: 300 }, testAvrContexts, testConfigStore);
+    await driver.connect();
+    await driver.waitForConnect(1000);
+
+    const startedAt = Date.now();
+    expect(await driver.rawIfAvailable("MVLUP1")).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(150);
+    expect(await driver.rawIfAvailable("MVLUP1")).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(await driver.rawIfAvailable("MVLUP1")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(received.join("").match(/MVLUP1/g)).toHaveLength(2);
+    driver.disconnect();
+    await closeServer(server);
+  });
+
   it("skips a header that claims an impossible frame size and still reads the frame after it", async () => {
     const bogus = Buffer.alloc(16);
     bogus.write("ISCP", 0, "ascii");

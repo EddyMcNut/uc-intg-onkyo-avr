@@ -3,6 +3,7 @@ import ConnectionManager from "./connectionManager.js";
 import type { AvrStateQueryService } from "./avrStateQuery.js";
 import { buildPhysicalAvrId } from "./configConstants.js";
 import { baseEntityIdOf } from "./sensorSuffixes.js";
+import { soundSettingCommands } from "./soundSettings.js";
 import log from "./loggers.js";
 
 const logSource = "subscriptionHandler:";
@@ -40,7 +41,7 @@ export default class SubscriptionHandler {
     if (physicalConnection.eiscp.connected) {
       const queueThreshold = instance.config.queueThreshold ?? 0;
       log.info("%s [%s] Subscribed entity connected, querying state (threshold: %dms)", logSource, entityId, queueThreshold);
-      await this.avrStateQuery.queryAvrState(baseEntityId, physicalConnection.eiscp, instance.config.zone, "on subscribe", queueThreshold);
+      await this.avrStateQuery.queryAvrState(baseEntityId, physicalConnection.eiscp, instance.config.zone, "on subscribe", queueThreshold, soundSettingCommands(instance.config));
       return;
     }
 
