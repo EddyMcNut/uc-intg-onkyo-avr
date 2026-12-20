@@ -77,6 +77,8 @@ Example activities:
 
 ## Entities
 
+Next to the AVR entity (created per configured zone), the integration creates several other entities. You can (re)configure the integration to create less if you don't need/use them all.
+
 [Sensors](./docs/sensor.md)
 
 [Selects](./docs/select.md)
