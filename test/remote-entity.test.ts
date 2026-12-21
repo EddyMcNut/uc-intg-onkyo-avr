@@ -60,6 +60,17 @@ describe("remote entity definition", () => {
     expect(commands.some((command) => command?.cmd_id === "send_cmd" && command.params?.command === "toggle")).toBe(false);
   });
 
+  it("has a power switch instead of the power icon when the Remote supports toggle items", () => {
+    const firstItem = (toggleItem: boolean) =>
+      (createRemoteEntity("M_1.2.3.4_main", "Test", undefined, undefined, [], toggleItem).options as unknown as RemoteOptions).user_interface.pages[0].items[0];
+    const powerItems = (createRemoteEntity("M_1.2.3.4_main", "Test", undefined, undefined, [], true).options as unknown as RemoteOptions).user_interface.pages
+      .flatMap((page) => page.items)
+      .filter((item) => /power|remote\.toggle/i.test(JSON.stringify(item)));
+    expect(powerItems).toHaveLength(1);
+    expect(firstItem(false)).toMatchObject({ type: "icon", command: { cmd_id: "remote.toggle" } });
+    expect(firstItem(true)).toEqual({ type: "toggle", text: "Power", toggle: {}, location: { x: 0, y: 0 }, size: { width: 4, height: 1 } });
+  });
+
   it("declares a command for every AVR-reported input", () => {
     const { simple_commands } = optionsOf(["Music Server", "BD/DVD"]);
     expect(simple_commands).toContain(`${REPORTED_INPUT_COMMAND_PREFIX}Music%20Server`);

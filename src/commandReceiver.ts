@@ -26,6 +26,7 @@ import {
   resolveListeningModes
 } from "./listeningModePreferences.js";
 import { displayInputSourceOption } from "./inputSourcePresentation.js";
+import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SOUND_SWITCHES, lateNightOptionsFor, optionLabels, soundSettingUpdate, soundSettingDiscoveryPatch } from "./soundSettings.js";
 import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, type BluetoothTxSetting } from "./bluetoothTransmitter.js";
 
 const logSource = "commandReceiver:";
@@ -57,8 +58,9 @@ export class CommandReceiver {
   private zoneAgnosticProcessor: ZoneAgnosticUpdateProcessor;
   private zoneAgnosticHandlers: Record<string, ZoneAgnosticHandler>;
   private avInfoRequeryTimer: ReturnType<typeof setTimeout> | null = null;
-  // Re-queries scheduled since the last known format, input change, listening-mode change or start of playback.
-  private avInfoRequeryCount = 0;
+  // The last IFA (audio) and IFV (video) report, and the re-queries each one caused in a row (see noteAvInfoReport).
+  private lastAvInfoReport: Partial<Record<AvInfoKind, string>> = {};
+  private avInfoRequeryCount: Record<AvInfoKind, number> = { audio: 0, video: 0 };
   // The last audio input format and NET playback status the AVR reported (see the NST handler).
   private lastAudioInputValue = "";
   private lastPlayback = "";
@@ -72,9 +74,13 @@ export class CommandReceiver {
     avrStateApi: AvrStateApi,
     private readonly avrContexts: AvrContextRegistry,
     mediaBrowser: MediaBrowser,
-    private readonly configStore: Pick<ConfigStore, "get" | "save">,
+    private readonly configStore: Pick<ConfigStore, "get" | "save" | "patchAvr">,
     driverVersion: string = "unknown",
-    onAvrInfo?: (entityId: string) => void
+    onAvrInfo?: (entityId: string) => void,
+    // The AVR reported a listening mode name that was not known yet.
+    private readonly onListeningModeLearned?: (entityId: string) => void,
+    // A sound setting on "auto" was found on the AVR and stored as discovered: its entity is to be created.
+    private readonly onSoundSettingDiscovered?: (entityId: string, command: string) => void
   ) {
     this.driver = driver;
     this.config = config;
@@ -90,10 +96,12 @@ export class CommandReceiver {
         // IFA handler invokes audio format callback for listening mode updates when format changes
         await this.zoneAgnosticProcessor.handleIfa(entityId, eventZone, argument, async (zoneEntityId, audioInputValue) => {
           await this.updateListeningModeOptionsForAudioFormat(zoneEntityId, audioInputValue, argument?.inputChannels);
+          await this.updateLateNightOptions(zoneEntityId, audioInputValue);
         });
         this.updateListeningModeCurrentOptionFromIfa(entityId, argument);
         const audioInputValue = argument?.audioInputValue ?? "";
-        this.maybeScheduleAvInfoRequery(audioInputValue, eventZone);
+        this.lastAudioInputValue = audioInputValue;
+        this.noteAvInfoReport("audio", avrUpdates.iscpCommand, isTransientAudioFormat(audioInputValue), eventZone);
       },
       DSN: async (avrUpdates, entityId, eventZone) => {
         await this.zoneAgnosticProcessor.handleDsn(entityId, avrUpdates.argument.toString(), eventZone);
@@ -109,7 +117,7 @@ export class CommandReceiver {
         // after the switch may be used up by then (a station chosen later), so the start of playback allows new ones.
         if (playback === "playing" && this.lastPlayback !== "playing" && isTransientAudioFormat(this.lastAudioInputValue)) {
           this.resetAvInfoRequery();
-          this.maybeScheduleAvInfoRequery(this.lastAudioInputValue, eventZone, AV_INFO_REQUERY_PLAYBACK_DELAY);
+          this.scheduleAvInfoRequery("audio", eventZone, AV_INFO_REQUERY_PLAYBACK_DELAY);
         }
         this.lastPlayback = playback;
       },
@@ -146,10 +154,6 @@ export class CommandReceiver {
     this.zoneAgnosticProcessor.updateConfig(config);
   }
 
-  public abortTuneInPreload(entityId: string): boolean {
-    return this.zoneAgnosticProcessor.abortTuneInPreload(entityId);
-  }
-
   private learnListeningModeFromIfa(entityId: string, argument: Record<string, string> | undefined): void {
     if (!argument?.listeningMode || !argument.inputSource || !argument.audioInputValue) return;
     const rawAudio = argument.audioInputValue.trim().toLowerCase();
@@ -163,6 +167,7 @@ export class CommandReceiver {
     const changed = learnListeningMode(this.configStore, entityId, { code, name: argument.listeningMode, source, audioFormat, inputChannels: argument.inputChannels });
     if (changed) {
       log.info("%s [%s] learned listening mode %s = %s for source %s / format %s", logSource, entityId, code, argument.listeningMode, source, audioFormat);
+      this.onListeningModeLearned?.(entityId);
     }
   }
 
@@ -220,45 +225,51 @@ export class CommandReceiver {
     this.driver.updateEntityAttributes(`${entityId}_listening_mode`, { [SelectAttributes.CurrentOption]: current });
   }
 
-  // Schedule a delayed re-query so the sensor reflects the final stable value instead of staying stuck at UNKNOWN. Cancels the timer if a known format arrives before it fires.
-  // At most AV_INFO_REQUERY_MAX in a row: a format that stays transient (a NET source that is not playing) is the
-  // final value. A known format, an input change, a listening-mode change or the start of playback allows new
-  // re-queries.
-  // Only events schedule it (an IFA reply, the start of playback): no timer repeats by itself.
-  private maybeScheduleAvInfoRequery(audioInputValue: string, zone: string, delayMs = AV_INFO_REQUERY_DELAY): void {
-    this.lastAudioInputValue = audioInputValue;
-    if (!isTransientAudioFormat(audioInputValue)) {
-      this.resetAvInfoRequery();
-      return;
-    }
+  // Ask for audio and video info once more, a few seconds after either of them changed or while the audio format is
+  // transient. While the signal switches, the AVR reports values that are not final ('N/A', a resolution of
+  // "4K(0x0)"), audio and video settle at different moments, and it does not report the final values by itself.
+  // A report that changes nothing ends it. At most AV_INFO_REQUERY_MAX in a row for audio and for video: a format that
+  // stays transient (a NET source that is not playing) is the final value. An input change, a listening-mode change or
+  // the start of playback allows new re-queries.
+  // Only events schedule it (a report, the start of playback): no timer repeats by itself.
+  private noteAvInfoReport(kind: AvInfoKind, report: string, transient: boolean, zone: string): void {
+    const changed = this.lastAvInfoReport[kind] !== report;
+    this.lastAvInfoReport[kind] = report;
+    if (changed || transient) this.scheduleAvInfoRequery(kind, zone);
+    else if (!this.avInfoRequeryTimer) this.avInfoRequeryCount[kind] = 0;
+  }
 
+  private scheduleAvInfoRequery(kind: AvInfoKind, zone: string, delayMs = AV_INFO_REQUERY_DELAY): void {
     if (this.avInfoRequeryTimer) {
       clearTimeout(this.avInfoRequeryTimer);
-    } else if (this.avInfoRequeryCount >= AV_INFO_REQUERY_MAX) {
-      log.debug("%s [%s] AV info still '%s' after %d re-queries, not re-querying again", logSource, zone, audioInputValue, AV_INFO_REQUERY_MAX);
+    } else if (this.avInfoRequeryCount[kind] >= AV_INFO_REQUERY_MAX) {
+      log.debug("%s [%s] %s info not settled after %d re-queries, not re-querying again", logSource, zone, kind, AV_INFO_REQUERY_MAX);
       return;
     } else {
-      this.avInfoRequeryCount++;
+      this.avInfoRequeryCount[kind]++;
     }
 
     this.avInfoRequeryTimer = setTimeout(async () => {
       this.avInfoRequeryTimer = null;
       try {
-        log.info("%s [%s] re-querying AV info after transient format '%s'", logSource, zone, audioInputValue);
+        log.info("%s [%s] re-querying AV info (%s changed or not final)", logSource, zone, kind);
         await this.eiscpInstance.command({ zone, command: "audio-information", args: "query" });
         await this.eiscpInstance.command({ zone, command: "video-information", args: "query" });
       } catch (err) {
-        log.warn("%s Failed to re-query AV info after transient format: %s", logSource, err);
+        log.warn("%s Failed to re-query AV info: %s", logSource, err);
       }
     }, delayMs);
   }
 
+  // Also forgets the last reports, so the first ones after an input or listening-mode change count as changed and are
+  // checked once more: the AVR can still answer with the old format right after such a change.
   private resetAvInfoRequery(): void {
     if (this.avInfoRequeryTimer) {
       clearTimeout(this.avInfoRequeryTimer);
       this.avInfoRequeryTimer = null;
     }
-    this.avInfoRequeryCount = 0;
+    this.avInfoRequeryCount = { audio: 0, video: 0 };
+    this.lastAvInfoReport = {};
   }
 
   private async dispatchZoneAgnosticCommand(avrUpdates: AvrUpdateEvent, entityId: string, eventZone: string): Promise<boolean> {
@@ -383,7 +394,14 @@ export class CommandReceiver {
     const modeCode = avrUpdates.iscpCommand.match(/LMD([0-9A-F]{2})(?:[^0-9A-F]|$)/i)?.[1]?.toUpperCase();
     if (modeCode) this.pendingListeningModeCodes.set(entityId, modeCode);
     const aliases = Array.isArray(avrUpdates.argument) ? avrUpdates.argument : [avrUpdates.argument as string];
+    const answersSelection = this.avrContexts.forEntity(entityId)?.unansweredListeningModeSelections.delete(entityId) ?? false;
     if (aliases[0] === "undefined" || aliases[0] === "unknown") {
+      // Once only: the selection is no longer unanswered, so another "N/A" as the answer asks nothing.
+      if (answersSelection) {
+        log.info("%s [%s] the AVR did not accept the selected listening mode, asking which one is active", logSource, entityId);
+        await this.eiscpInstance.command({ zone: eventZone, command: "listening-mode", args: "query" });
+        return;
+      }
       log.info("%s [%s] listening-mode '%s', keeping current value (no re-query)", logSource, entityId, aliases[0]);
       return;
     }
@@ -506,6 +524,45 @@ export class CommandReceiver {
     });
   }
 
+  private async handleSoundSetting(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
+    // The parser passes on the AVR's "N/A" as "undefined".
+    const reported = String(avrUpdates.argument) === "undefined" ? "not available" : avrUpdates.argument;
+    log.info("%s [%s] %s set to: %s", logSource, entityId, avrUpdates.command, reported);
+    // First, so that an entity created for this report also gets its value.
+    this.storeSoundSettingDiscovery(avrUpdates, entityId);
+    const lateNightOptions = avrUpdates.command === LATE_NIGHT_COMMAND ? this.avrContexts.forEntity(entityId)?.lateNightOptions : undefined;
+    const update = soundSettingUpdate(avrUpdates.command, avrUpdates.argument, lateNightOptions);
+    if (update) this.driver.updateEntityAttributes(`${entityId}${update.suffix}`, update.attributes);
+  }
+
+  // Stored once: from then on the option is no longer "auto" (see soundSettingDiscoveryPatch).
+  private storeSoundSettingDiscovery(avrUpdates: AvrUpdateEvent, entityId: string): void {
+    const avr = this.configStore.get().avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === entityId);
+    const patch = soundSettingDiscoveryPatch(avr, avrUpdates.command, avrUpdates.argument);
+    if (!avr || !patch) return;
+    if (this.configStore.patchAvr(avr.ip, avr.zone, patch)) {
+      log.info("%s [%s] %s found on the AVR, stored as discovered", logSource, entityId, avrUpdates.command);
+      this.onSoundSettingDiscovered?.(entityId, avrUpdates.command);
+    } else {
+      log.warn("%s [%s] Could not store %s as discovered in the config", logSource, entityId, avrUpdates.command);
+    }
+  }
+
+  // Offer the Late Night options of the format that plays. Other options name the AVR's setting differently, and the AVR
+  // may have another setting for the new format, so it is then asked once. A format that is not known yet (while
+  // switching) changes nothing.
+  private async updateLateNightOptions(zoneEntityId: string, audioInputValue: string): Promise<void> {
+    const context = this.avrContexts.forEntity(zoneEntityId);
+    if (!context || isTransientAudioFormat(audioInputValue)) return;
+    const options = lateNightOptionsFor(audioInputValue);
+    // False when the Remote does not use this select (only the main zone has one, and it is optional).
+    const inUse = this.driver.updateEntityAttributes(`${zoneEntityId}${SELECT_SUFFIXES.lateNight}`, { [SelectAttributes.Options]: optionLabels(options) });
+    if (!inUse || context.lateNightOptions === options) return;
+    context.lateNightOptions = options;
+    log.info("%s [%s] Late Night options for '%s': %s", logSource, zoneEntityId, audioInputValue, optionLabels(options).join(", "));
+    await this.eiscpInstance.command({ zone: "main", command: LATE_NIGHT_COMMAND, args: "query" });
+  }
+
   private async handleCenterLevel(avrUpdates: AvrUpdateEvent, entityId: string): Promise<void> {
     const level = Number(avrUpdates.argument);
     log.info("%s [%s] center-temporary-level set to: %s", logSource, entityId, level);
@@ -534,12 +591,16 @@ export class CommandReceiver {
     "input-selector": (u, e, z) => this.handleInputSelector(u, e, z),
     "listening-mode": (u, e, z) => this.handleListeningMode(u, e, z),
     dirac: (u, e) => this.handleDirac(u, e),
-    IFV: (u, e) => this.handleIFV(u, e),
+    IFV: async (u, e, z) => {
+      await this.handleIFV(u, e);
+      this.noteAvInfoReport("video", u.iscpCommand, false, z);
+    },
     "tone-front": (u, e) => this.handleToneFront(u, e),
     vocal: (u, e) => this.handleVocal(u, e),
     "center-temporary-level": (u, e) => this.handleCenterLevel(u, e),
     "subwoofer-temporary-level": (u, e) => this.handleSubwooferLevel(u, e),
-    [BLUETOOTH_TX_COMMAND]: (u, e) => this.handleBluetoothTx(u, e)
+    [BLUETOOTH_TX_COMMAND]: (u, e) => this.handleBluetoothTx(u, e),
+    ...Object.fromEntries([...SOUND_SWITCHES, ...SOUND_SELECTS].map(({ command }) => [command, (u: AvrUpdateEvent, e: string) => this.handleSoundSetting(u, e)]))
   };
 
   setupEiscpListener() {
@@ -575,6 +636,8 @@ export class CommandReceiver {
     this.resetAvInfoRequery();
   }
 }
+
+type AvInfoKind = "audio" | "video";
 
 // Audio input formats the AVR reports while it has no stable one yet (switching, a NET source not playing).
 function isTransientAudioFormat(value: string): boolean {

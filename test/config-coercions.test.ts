@@ -83,12 +83,12 @@ it("CommandSender volume conversion respects adjustVolumeDispl", async () => {
   const configAdjTrue = { avrs: baseAvrConfig, volumeScale: 100, adjustVolumeDispl: true };
   const configAdjFalse = { avrs: baseAvrConfig, volumeScale: 100, adjustVolumeDispl: false };
 
-  const senderTrue = new CommandSender(drv as any, configAdjTrue, eiscp as any, avrStateManager, null, testAvrContexts, testMediaBrowser(avrStateManager));
+  const senderTrue = new CommandSender(drv as any, configAdjTrue, eiscp as any, avrStateManager, null, testAvrContexts, testMediaBrowser(avrStateManager), async () => true);
   await senderTrue.sharedCmdHandler(new uc.MediaPlayer(entityId, { en: entityId }, {}), uc.MediaPlayerCommands.Volume, { volume: 50 });
   expect(eiscp.lastRaw).toBe("MVL64"); // 50 -> 50 *2 = 100 -> 0x64
 
   const eiscp2 = new MockEiscp();
-  const senderFalse = new CommandSender(drv as any, configAdjFalse, eiscp2 as any, avrStateManager, null, testAvrContexts, testMediaBrowser(avrStateManager));
+  const senderFalse = new CommandSender(drv as any, configAdjFalse, eiscp2 as any, avrStateManager, null, testAvrContexts, testMediaBrowser(avrStateManager), async () => true);
   await senderFalse.sharedCmdHandler(new uc.MediaPlayer(entityId, { en: entityId }, {}), uc.MediaPlayerCommands.Volume, { volume: 50 });
   expect(eiscp2.lastRaw).toBe("MVL32"); // 50 -> 50 -> 0x32
 });

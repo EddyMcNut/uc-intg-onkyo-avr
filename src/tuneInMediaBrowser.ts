@@ -172,13 +172,16 @@ export class TuneInMediaBrowser {
     }
 
     const xmlOffset = getXmlOffset(xmlPayload);
-    for (const [i, item] of parseTuneInXmlItems(xmlPayload).entries()) {
+    const xmlItems = parseTuneInXmlItems(xmlPayload);
+    for (const [i, item] of xmlItems.entries()) {
       if (!item.title || !item.selectable || looksLikeTuneInDirectory(item.title, item.iconId)) {
         continue;
       }
 
       this.tuneInPresetsOf(entityId)?.add(item.title, item.stationKey, item.rawLabel, getOrCreateTuneInThumbnail, xmlOffset + i + 1);
     }
+    const total = xmlPayload.match(/<items\b[^>]*\btotalitems="(\d+)"/i)?.[1];
+    if (xmlItems.length > 0) this.tuneInPresetsOf(entityId)?.notePage(xmlOffset, xmlItems.length, total === undefined ? undefined : parseInt(total, 10));
   }
 
   getPresetCount(entityId: string): number {
@@ -187,6 +190,14 @@ export class TuneInMediaBrowser {
 
   hasPresets(entityId: string): boolean {
     return (this.tuneInPresetsOf(entityId)?.list() ?? []).length > 0;
+  }
+
+  hasAllPresets(entityId: string): boolean {
+    return this.tuneInPresetsOf(entityId)?.isComplete() ?? false;
+  }
+
+  isCollectingPresets(entityId: string): boolean {
+    return this.tuneInPresetsOf(entityId)?.isCollecting() ?? false;
   }
 
   resolvePreset(mediaId?: string, mediaType?: string): TuneInPreset | undefined {

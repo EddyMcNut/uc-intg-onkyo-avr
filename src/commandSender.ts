@@ -8,10 +8,10 @@ import { ZONE_VOLUME_UP_DOWN } from "./zoneMappings.js";
 import { SIMPLE_COMMANDS_MAP, ALL_INPUT_SELECTOR_NAMES } from "./simpleCommands.js";
 const INPUT_NAMES_SET = new Set(ALL_INPUT_SELECTOR_NAMES);
 import log from "./loggers.js";
-import { ensureEiscpConnected } from "./utils.js";
+import { NavigationStopped } from "./netMenuControl.js";
 import type { MediaBrowser } from "./mediaBrowser.js";
 import { PlayMediaCommandHandler } from "./playMediaCommandHandler.js";
-import { createPathNavigationContext, isNavigating, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
+import { createPathNavigationContext, navigateToPathParent, needsNavigation, pathTargetOf } from "./titlePathNavigator.js";
 import { findAvrSourceId, getAvrSourcesByPhysicalId } from "./avrSourceCatalog.js";
 import { stripInputSourceMarker } from "./inputSourcePresentation.js";
 import { isNetworkInputSource } from "./inputSourcePreferences.js";
@@ -41,14 +41,16 @@ export class CommandSender {
     avrStateApi: AvrStateApi,
     commandReceiver: ICommandReceiver | undefined,
     private readonly avrContexts: AvrContextRegistry,
-    private readonly mediaBrowser: MediaBrowser
+    private readonly mediaBrowser: MediaBrowser,
+    // Brings the connection of this AVR back when it is down (ConnectionManager.ensureConnectedForCommand).
+    private readonly ensureConnected: (entityId: string) => Promise<boolean>
   ) {
     this.driver = driver;
     this.config = config;
     this.eiscp = eiscp;
     this.avrStateApi = avrStateApi;
     this.commandReceiver = commandReceiver;
-    this.playMediaCommandHandler = new PlayMediaCommandHandler(this.eiscp, this.avrStateApi, this.commandReceiver, this.avrContexts, this.mediaBrowser.services);
+    this.playMediaCommandHandler = new PlayMediaCommandHandler(this.eiscp, this.avrStateApi, this.avrContexts, this.mediaBrowser.services);
   }
 
   public updateConfig(config: IntegrationConfig): void {
@@ -62,6 +64,8 @@ export class CommandSender {
     try {
       return await this.dispatchCommand(entity, cmdId, params);
     } catch (err) {
+      // Part of a NET menu sequence that was stopped: for navigate() to handle.
+      if (err instanceof NavigationStopped) throw err;
       log.error("%s [%s] media-player command '%s' failed: %s", logSource, entity.id, cmdId, err);
       return uc.StatusCodes.ServerError;
     }
@@ -84,7 +88,7 @@ export class CommandSender {
       return uc.StatusCodes.BadRequest;
     }
 
-    if (!(await ensureEiscpConnected(this.eiscp, { model: targetAvr.model, host: targetAvr.ip, port: targetAvr.port }, entity.id, logSource))) {
+    if (!(await this.ensureConnected(entity.id))) {
       return uc.StatusCodes.Timeout;
     }
 
@@ -134,7 +138,8 @@ export class CommandSender {
     [
       uc.MediaPlayerCommands.Toggle,
       async (entity, _zone, sz) => {
-        entity.attributes?.state === uc.MediaPlayerStates.On ? await this.eiscp.command(sz("system-power standby")) : await this.eiscp.command(sz("system-power on"));
+        // The power state, not the entity's state: that is PLAYING or PAUSED on a network service while the AVR is on.
+        await this.eiscp.command(sz(this.avrStateApi.isEntityOn(entity.id) ? "system-power standby" : "system-power on"));
         return uc.StatusCodes.Ok;
       }
     ],
@@ -279,21 +284,24 @@ export class CommandSender {
         // shows another list, service or input): navigate there by title through the entity's own browse first.
         const target = pathTargetOf(typeof params?.media_id === "string" ? params.media_id : undefined);
         const browse = (entity as uc.MediaPlayer).browse;
-        if (target && typeof browse === "function" && !isNavigating(entity.id)) {
-          const navigation = createPathNavigationContext(entity.id, browse, this.avrStateApi, this.avrContexts, () => this.eiscp.command(sz("input-selector net")));
-          if (needsNavigation(navigation, target) && !(await navigateToPathParent(navigation, target))) return uc.StatusCodes.NotFound;
-        }
-        const status = await this.playMediaCommandHandler.handle({
-          entityId: entity.id,
-          mediaId: typeof params?.media_id === "string" ? params.media_id : undefined,
-          mediaType: typeof params?.media_type === "string" ? params.media_type : undefined,
-          netMenuDelay: targetAvr.netMenuDelay,
-          networkNavigationMode: targetAvr.networkNavigationMode,
-          tuneinPresetPosition: targetAvr.tuneinPresetPosition,
-          returnToList: params?.return_to_list === true,
-          setZonePrefix: sz
-        });
-        return status;
+        const play = () =>
+          this.playMediaCommandHandler.handle({
+            entityId: entity.id,
+            mediaId: typeof params?.media_id === "string" ? params.media_id : undefined,
+            mediaType: typeof params?.media_type === "string" ? params.media_type : undefined,
+            netMenuDelay: targetAvr.netMenuDelay,
+            networkNavigationMode: targetAvr.networkNavigationMode,
+            tuneinPresetPosition: targetAvr.tuneinPresetPosition,
+            returnToList: params?.return_to_list === true,
+            setZonePrefix: sz
+          });
+        const netMenu = this.avrContexts.forEntity(entity.id)?.netMenu;
+        if (!target || !netMenu || typeof browse !== "function" || netMenu.isNavigating()) return play();
+        const navigation = createPathNavigationContext(entity.id, browse, this.avrStateApi, netMenu, this.avrContexts, () => this.eiscp.command(sz("input-selector net")));
+        if (!needsNavigation(navigation, target)) return play();
+        // Opening the folder and playing the item are one sequence. Stopped: the user chose something else meanwhile.
+        const status = await netMenu.navigate("saved media item", async () => ((await navigateToPathParent(navigation, target)) ? play() : uc.StatusCodes.NotFound));
+        return status ?? uc.StatusCodes.Ok;
       }
     ],
     [
@@ -371,7 +379,7 @@ export class CommandSender {
   private async handleSimpleCommand(entityId: string, cmdId: string, zone: string): Promise<uc.StatusCodes> {
     const commandStr = SIMPLE_COMMANDS_MAP[cmdId];
     if (!commandStr) {
-      return uc.StatusCodes.NotImplemented;
+      return (await this.eiscp.learnedSimpleCommand(cmdId, zone)) ? uc.StatusCodes.Ok : uc.StatusCodes.NotImplemented;
     }
     const bluetoothTx = await sendBluetoothTxSimpleCommand(commandStr, entityId, this.eiscp, this.avrContexts);
     if (bluetoothTx !== undefined) return bluetoothTx;

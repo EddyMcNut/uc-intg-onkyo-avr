@@ -53,7 +53,7 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
     testConfigStore,
     avrStateManager
   );
-  const preloader = new TuneInPreloader(driver, () => physicalId, testAvrContexts, testMediaBrowserServices);
+  const preloader = new TuneInPreloader(driver, testAvrContexts, testMediaBrowserServices);
   const adapter = new TuneInZoneAgnosticAdapter({
     avrContexts: testAvrContexts,
     mediaBrowserServices: testMediaBrowserServices,
@@ -63,7 +63,7 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
     isTuneInFullMenu: async () => style === "full",
     preloadTuneInPresets: (id) => preloader.preloadTuneInPresets(id)
   });
-  const play = new PlayMediaCommandHandler(driver, avrStateManager, undefined, testAvrContexts, testMediaBrowserServices);
+  const play = new PlayMediaCommandHandler(driver, avrStateManager, testAvrContexts, testMediaBrowserServices);
   const browser = new TuneInBrowseHandler(avrStateManager, testAvrContexts, testMediaBrowser(avrStateManager), testConfigStore);
   const commands: string[] = [];
   let menu = "net";
@@ -83,7 +83,7 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
       .forEach((title, index) => adapter.handleNls(entityId, `U${index}-${title} %s`));
   }
 
-  vi.spyOn(driver, "raw").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
     commands.push(command);
     if (command === "NTCTOP") emitMenu("net");
     else if (command === "NSV0E0") emitMenu("root");

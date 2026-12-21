@@ -1,15 +1,17 @@
-import type { ConfigSource } from "./configManager.js";
+import { findAvrConfig, type ConfigSource } from "./configManager.js";
 import net from "net";
 import dgram from "dgram";
 import log from "./loggers.js";
 
 import EventEmitter from "events";
 import { eiscpMappings } from "./eiscp-mappings.js";
-import { DEFAULT_QUEUE_THRESHOLD, buildEntityId } from "./configConstants.js";
+import { DEFAULT_QUEUE_THRESHOLD, buildEntityId, buildPhysicalAvrId } from "./configConstants.js";
+import type { NetMenuControl } from "./netMenuControl.js";
 import { delay } from "./utils.js";
 import { IscpCommandParser } from "./eiscp-command-parser.js";
 import { createDefaultParserEffects } from "./parserEffects.js";
-import { resolveIscpCommand } from "./iscpCommandResolver.js";
+import { resolveIscpCommand, type IscpCommandContext } from "./iscpCommandResolver.js";
+import { resolveLearnedSimpleCommand } from "./learnedSimpleCommands.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { createEiscpPacket, extractIscpMessage, extractAllIscpMessages } from "./eiscp-packet.js";
 import { ListRequestTracker } from "./listRequestTracker.js";
@@ -128,7 +130,10 @@ export class EiscpDriver extends EventEmitter {
     this.commandWorkflow = new EiscpCommandWorkflow({
       avrContexts: this.avrContexts,
       getConfig: () => this.config,
+      showsTuneInPresets: () =>
+        (this.config.configuredZones ?? ["main"]).some((zone) => findAvrConfig(this.configSource, buildEntityId(this.config.model!, this.config.host!, zone))?.tuneinMenuStyle !== "full"),
       raw: (command) => this.raw(command),
+      netMenu: () => this.netMenu(),
       publishMetadata: (metadata, command) => {
         this.commandParser.patchMetadata(metadata);
         this.emit("data", {
@@ -497,17 +502,20 @@ export class EiscpDriver extends EventEmitter {
     })();
   }
 
-  // Send a raw ISCP command
+  // Send a raw ISCP command. Rejects when it belongs to a NET menu sequence that was stopped (see netMenuControl.ts).
   async raw(data: string): Promise<void> {
     if (!data) {
       throw new Error("No data provided");
     }
+    this.netMenu().assertCurrent();
     return this.enqueueSend(data);
   }
 
   // Drop a command when the transport is still pacing a previous send. This is
   // used for repeat-style commands such as volume up/down, where queuing stale
   // requests would continue changing the AVR after the button is released.
+  // Returns once the command is accepted, not after the pause that follows it: the caller answers the Remote with it,
+  // and a held button repeats only after that answer. The pause itself still holds for the next command.
   async rawIfAvailable(data: string): Promise<boolean> {
     if (!data) {
       throw new Error("No data provided");
@@ -527,7 +535,7 @@ export class EiscpDriver extends EventEmitter {
       return false;
     }
     log.debug("%s Accepting paced raw command %s", logSource, data);
-    await this.enqueueSend(data);
+    this.enqueueSend(data).catch((err) => log.warn("%s Paced raw command %s was not sent: %s", logSource, data, err));
     return true;
   }
 
@@ -562,6 +570,15 @@ export class EiscpDriver extends EventEmitter {
 
     // Handle TuneIn preset navigation.
     await this.commandWorkflow.send(iscpCommand, zone);
+  }
+
+  // Send a simple command for a name learned from the AVR. Returns false when `commandId` is not one.
+  async learnedSimpleCommand(commandId: string, zone: string): Promise<boolean> {
+    const iscpCommand = resolveLearnedSimpleCommand(commandId, zone, this.commandContext());
+    if (!iscpCommand) return false;
+    log.info("%s executing learned simple command '%s' → %s", logSource, commandId, iscpCommand);
+    await this.sendIscp(iscpCommand, zone);
+    return true;
   }
 
   // Send a command to the AVR
@@ -631,8 +648,16 @@ export class EiscpDriver extends EventEmitter {
     this.enqueueSend(commands);
   }
 
+  private netMenu(): NetMenuControl {
+    return this.avrContexts.get(buildPhysicalAvrId(this.config.model ?? "", this.config.host ?? "")).netMenu;
+  }
+
   private commandToIscp(command: string, args: string | number | undefined, zone: string): string {
-    return resolveIscpCommand(command, args, zone, { config: this.config, stateReader: this.stateReader, avrContexts: this.avrContexts, configSource: this.configSource });
+    return resolveIscpCommand(command, args, zone, this.commandContext());
+  }
+
+  private commandContext(): IscpCommandContext {
+    return { config: this.config, stateReader: this.stateReader, avrContexts: this.avrContexts, configSource: this.configSource };
   }
 
   // Get all available commands

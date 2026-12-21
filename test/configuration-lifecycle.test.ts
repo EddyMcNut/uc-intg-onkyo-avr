@@ -9,12 +9,7 @@ describe("configuration lifecycle", () => {
       ["M 1.2.3.4 zone2", {} as never],
       ["N 1.2.3.5 main", {} as never]
     ]);
-    const coordinator = new ConnectCoordinator(
-      connectionManager as never,
-      instances,
-      async () => {},
-      async () => {}
-    );
+    const coordinator = new ConnectCoordinator(connectionManager as never, instances, async () => {});
 
     const removed = coordinator.reconcile({ avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] });
 

@@ -49,6 +49,24 @@ export function normalizeInputSourceSettings(raw: unknown): InputSourceSettings 
   return result;
 }
 
+// Simple command -> the input it selects, for the names the AVR reported now and before (see learnedSimpleCommands.ts).
+export type InputCommands = Record<string, { id: string; name: string; network?: boolean }>;
+
+export function normalizeInputCommands(raw: unknown): InputCommands {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: InputCommands = {};
+  for (const [commandId, rawEntry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^INPUT_[A-Z0-9_]+$/.test(commandId) || !rawEntry || typeof rawEntry !== "object") continue;
+    const entry = rawEntry as Record<string, unknown>;
+    const id = String(entry.id ?? "").toUpperCase();
+    const name = String(entry.name ?? "").trim();
+    const network = entry.network === true;
+    if (!name || name.length > MAX_LENGTHS.USER_COMMAND || !(network ? /^[0-9A-Z]+$/ : /^[0-9A-F]{2}$/).test(id)) continue;
+    result[commandId] = { id, name, ...(network ? { network } : {}) };
+  }
+  return result;
+}
+
 // One listening mode name/code learned from an AVR response.
 export type LearnedListeningMode = {
   code: string;
@@ -198,6 +216,44 @@ function booleanOption(key: string, defaultValue: boolean): EntityOptionSpec<boo
   };
 }
 
+// An entity option the setup can fill in from what the AVR answers (see setupInputSourceProbe.ts). It stays "auto"
+// until the AVR could be asked; the answer is then stored as "discovered-yes" or "discovered-no", which a reconfigure
+// keeps and shows as found by the AVR. "yes" and "no" are the user's own choice and are never replaced.
+export const AUTO_DETECT_SETTINGS = ["auto", "yes", "no", "discovered-yes", "discovered-no"] as const;
+export type AutoDetectSetting = (typeof AUTO_DETECT_SETTINGS)[number];
+
+export function parseAutoDetectSetting(raw: unknown): AutoDetectSetting {
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if ((AUTO_DETECT_SETTINGS as readonly string[]).includes(value)) return value as AutoDetectSetting;
+  if (value === "true") return "yes";
+  if (value === "false") return "no";
+  return "auto";
+}
+
+function autoDetectOption(key: string): EntityOptionSpec<AutoDetectSetting> {
+  return {
+    default: "auto",
+    parse: parseAutoDetectSetting,
+    accepts: (raw) => typeof raw === "boolean" || [...AUTO_DETECT_SETTINGS, "true", "false"].includes(String(raw).trim().toLowerCase()),
+    error: `${key} must be "auto", "yes", "no", "discovered-yes" or "discovered-no"`
+  };
+}
+
+// Whether an auto-detect option creates its entity: only for a "yes", chosen or discovered. An "auto" creates none
+// yet, so no entity appears for a setting the AVR then turns out not to have.
+export function autoDetectCreatesEntity(raw: unknown): boolean {
+  const value = parseAutoDetectSetting(raw);
+  return value === "yes" || value === "discovered-yes";
+}
+
+// Whether the AVR is asked for an auto-detect setting: unless it is "no", so that an "auto" can still be found.
+export function autoDetectIsAsked(raw: unknown): boolean {
+  const value = parseAutoDetectSetting(raw);
+  return value !== "no" && value !== "discovered-no";
+}
+
 const TUNER_PRESET_MODE_SPELLINGS = ["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"];
 
 function tunerPresetOption(defaultValue: TunerPresetMode): EntityOptionSpec<TunerPresetMode> {
@@ -216,7 +272,14 @@ export const ENTITY_OPTIONS = {
   createTunerPresets: tunerPresetOption("alphabetical"),
   createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
   createBluetoothTxSelectEntity: booleanOption("createBluetoothTxSelectEntity", true),
-  createNumberEntities: booleanOption("createNumberEntities", true)
+  createNumberEntities: booleanOption("createNumberEntities", true),
+  createMusicOptimizerSwitchEntity: autoDetectOption("createMusicOptimizerSwitchEntity"),
+  createCinemaFilterSwitchEntity: autoDetectOption("createCinemaFilterSwitchEntity"),
+  createDynamicEqSwitchEntity: autoDetectOption("createDynamicEqSwitchEntity"),
+  createLoudnessManagementSwitchEntity: autoDetectOption("createLoudnessManagementSwitchEntity"),
+  createDolbyVolumeSelectEntity: autoDetectOption("createDolbyVolumeSelectEntity"),
+  createDynamicVolumeSelectEntity: autoDetectOption("createDynamicVolumeSelectEntity"),
+  createLateNightSelectEntity: autoDetectOption("createLateNightSelectEntity")
 };
 
 export type EntityOptionKey = keyof typeof ENTITY_OPTIONS;
@@ -316,7 +379,9 @@ export interface AvrConfig extends StoredEntityOptions {
   adjustVolumeDispl?: boolean; // true = use 0.5 dB steps (×2 / ÷2), false = direct EISCP value
   entityNameStyle?: EntityNameStyle; // long = include host/ip in visible names, short = omit host/ip
   // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createBluetoothTxSelectEntity,
-  // createNumberEntities: see ENTITY_OPTIONS
+  // createNumberEntities, createMusicOptimizerSwitchEntity, createCinemaFilterSwitchEntity, createDynamicEqSwitchEntity,
+  // createLoudnessManagementSwitchEntity, createDolbyVolumeSelectEntity,
+  // createDynamicVolumeSelectEntity, createLateNightSelectEntity: see ENTITY_OPTIONS
   netMenuDelay?: number; // delay in ms for NET menu to load (default 2500)
   tuneinPresetPosition?: number; // position of "My Presets" in TuneIn menu (1-10, default 1)
   tuneinMenuStyle?: TuneInMenuStyle; // choose TuneIn navigation and My Presets sorting mode
@@ -326,6 +391,7 @@ export interface AvrConfig extends StoredEntityOptions {
   // undefined = all options, non-empty = exact options, null = don't create entity. Empty input is normalized to "all".
   listeningModes?: Record<string, ListeningModeEntry>;
   idInputSources?: InputSourceSettings;
+  inputCommands?: InputCommands;
 }
 
 export interface IntegrationConfig {
@@ -370,6 +436,7 @@ export interface NormalizedAvrConfig extends EntityOptionValues {
   networkNavigationMode: NetworkNavigationMode;
   listeningModes: Record<string, ListeningModeEntry>;
   idInputSources: InputSourceSettings;
+  inputCommands: InputCommands;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -456,6 +523,7 @@ export function normalizeAvrConfig(raw: AvrConfig): NormalizedAvrConfig {
     networkNavigationMode: parseNetworkNavigationMode(raw.networkNavigationMode),
     listeningModes:
       raw.listeningModes && typeof raw.listeningModes === "object" && !Array.isArray(raw.listeningModes) ? { ...(raw.listeningModes as Record<string, { name: string; setting: string }>) } : {},
-    idInputSources: normalizeInputSourceSettings(raw.idInputSources)
+    idInputSources: normalizeInputSourceSettings(raw.idInputSources),
+    inputCommands: normalizeInputCommands(raw.inputCommands)
   };
 }

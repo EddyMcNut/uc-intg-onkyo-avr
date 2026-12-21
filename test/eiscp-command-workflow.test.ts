@@ -1,5 +1,6 @@
 import { testAvrContexts } from "./helpers/contexts.js";
 import { describe, expect, it, vi } from "vitest";
+import { NetMenuControl } from "../src/netMenuControl.js";
 import { EiscpCommandWorkflow } from "../src/eiscpCommandWorkflow.js";
 
 describe("EiscpCommandWorkflow", () => {
@@ -8,8 +9,10 @@ describe("EiscpCommandWorkflow", () => {
     const publishMetadata = vi.fn();
     const workflow = new EiscpCommandWorkflow({
       avrContexts: testAvrContexts,
+      showsTuneInPresets: () => true,
       getConfig: () => ({ netMenuDelay: 0, tuneinPresetPosition: 2 }),
       raw,
+      netMenu: () => new NetMenuControl(),
       publishMetadata
     });
 
@@ -23,8 +26,10 @@ describe("EiscpCommandWorkflow", () => {
     const raw = vi.fn().mockResolvedValue(undefined);
     const workflow = new EiscpCommandWorkflow({
       avrContexts: testAvrContexts,
+      showsTuneInPresets: () => true,
       getConfig: () => ({ netMenuDelay: 0 }),
       raw,
+      netMenu: () => new NetMenuControl(),
       publishMetadata: vi.fn()
     });
 

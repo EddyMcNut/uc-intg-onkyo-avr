@@ -152,7 +152,9 @@ export function validateAvrPayload(avr: unknown): { errors: string[]; normalized
     }
   }
 
-  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createNumberEntities
+  // createRemoteEntity, createSensors, createTunerPresets, createDiracSelectEntity, createNumberEntities,
+  // createMusicOptimizerSwitchEntity, createCinemaFilterSwitchEntity, createDynamicEqSwitchEntity, createLoudnessManagementSwitchEntity,
+  // createDolbyVolumeSelectEntity, createDynamicVolumeSelectEntity, createLateNightSelectEntity
   errors.push(...entityOptionErrors(value));
 
   // netMenuDelay

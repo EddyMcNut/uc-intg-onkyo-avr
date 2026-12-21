@@ -2,6 +2,8 @@
 
 You can reconfigure the integration at any time, in Web Configurator, goto `Integrations` and select this integration, then click Install.
 
+Your AVR needs to be ON during reconfiguration so this integration can probe the AVR(s) and determine some settings
+
 You can select which specific part you want to reconfigure.
 
 ## Integration

@@ -315,10 +315,3 @@ describe("updateConfig", () => {
     expect(() => receiver.updateConfig(newConfig)).not.toThrow();
   });
 });
-
-describe("abortTuneInPreload", () => {
-  it("returns false for unknown entity", async () => {
-    const { receiver } = await makeReceiver();
-    expect(receiver.abortTuneInPreload("nonexistent")).toBe(false);
-  });
-});

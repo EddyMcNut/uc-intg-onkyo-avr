@@ -34,9 +34,10 @@ export type EiscpDriverFactory = (config: EiscpConfig) => EiscpInstance;
 
 // Narrow interfaces — ISP: handlers declare only the methods they actually call; concrete classes satisfy these structurally.
 
-// One-method slice of ConnectionManager used by the select-entity handlers.
+// Slice of ConnectionManager used by the entity command handlers.
 export interface IPhysicalConnectionLookup {
   getPhysicalConnection(physicalAVR: string): PhysicalConnection | undefined;
+  ensureConnectedForCommand(physicalAVR: string, entityId: string): Promise<boolean>;
 }
 
 // One-method slice of the AVR instance map used by the select-entity handlers.
@@ -46,7 +47,6 @@ export interface IAvrInstanceLookup {
 
 // DIP: subset of CommandReceiver that CommandSender and avrState call. Interface placed here to break circular import.
 export interface ICommandReceiver {
-  abortTuneInPreload(entityId: string): boolean;
   maybeUpdateImage(entityId: string, force?: boolean): Promise<void>;
 }
 
@@ -59,7 +59,6 @@ export interface AvrStateView {
   getPowerState(entityId: string): string;
   getPlaybackStatus(entityId: string): string;
   isEntityOn(entityId: string): boolean;
-  getEntitiesBySource(source: string): string[];
   getEntitiesBySourceAndSubSource(source: string, subSource: string): string[];
   getEntitiesByPhysicalAvrAndSource(physicalAvrId: string, source: string): string[];
   isServiceEntryPending(entityId: string, serviceId: string): boolean;

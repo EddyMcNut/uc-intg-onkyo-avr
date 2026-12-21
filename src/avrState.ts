@@ -120,20 +120,6 @@ export class AvrStateManager {
     return powerState === "on";
   }
 
-  //Get all powered-on entities currently using the specified source.
-  getEntitiesBySource(source: string): string[] {
-    const normalizedSource = source.toLowerCase();
-    const entities: string[] = [];
-
-    for (const [entityId, state] of this.states.entries()) {
-      if (state.source === normalizedSource && this.isEntityOn(entityId)) {
-        entities.push(entityId);
-      }
-    }
-
-    return entities;
-  }
-
   //Get all powered-on entities currently using the specified source and sub-source.
   getEntitiesBySourceAndSubSource(source: string, subSource: string): string[] {
     const normalizedSource = source.toLowerCase();

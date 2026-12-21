@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
+import { ALBUM_ART_TIMEOUT } from "../src/constants.js";
 
 function makeDriverMock() {
   return { updateEntityAttributes: vi.fn() };
@@ -93,7 +94,7 @@ describe("renderZoneMedia", () => {
       await mocks.renderer.renderZoneMedia(entityId, false);
 
       expect(avrStateManager.getSource(entityId)).toBe("net");
-      expect(fetchMock).toHaveBeenCalledWith("http://1.2.3.4/album_art.cgi", { method: "HEAD" });
+      expect(fetchMock).toHaveBeenCalledWith("http://1.2.3.4/album_art.cgi", { method: "HEAD", signal: expect.any(AbortSignal) });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -130,7 +131,7 @@ describe("renderZoneMedia", () => {
       await Promise.all([first, second]);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock).toHaveBeenCalledWith("http://1.2.3.4/album_art.cgi", { method: "HEAD" });
+      expect(fetchMock).toHaveBeenCalledWith("http://1.2.3.4/album_art.cgi", { method: "HEAD", signal: expect.any(AbortSignal) });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -314,4 +315,31 @@ describe("maybeUpdateImage", () => {
     expect(await (mocks.renderer as any).getImageHash("http://avr/image")).toBe("");
     fetchMock.mockRestore();
   });
+});
+
+// A web server that accepts the request and never answers.
+it("gives up on album art requests that hang, so later artwork updates are not blocked", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+    (_url, init) =>
+      new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(init.signal.reason);
+      })
+  );
+  try {
+    const { renderer } = await createRenderer({
+      config: makeConfig({ albumArtURL: "album_art.cgi" }),
+      mediaStateStoreMock: makeMediaStateStoreMock({ getSharedAvrMediaState: vi.fn().mockReturnValue({ currentImageUrl: "", lastImageHash: "previous" }) })
+    });
+
+    await renderer.maybeUpdateImage("M 1.2.3.4 main");
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["HEAD", "GET"]);
+    expect(timeout.mock.calls).toEqual([[ALBUM_ART_TIMEOUT], [ALBUM_ART_TIMEOUT]]);
+
+    await renderer.maybeUpdateImage("M 1.2.3.4 main");
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(2);
+  } finally {
+    fetchMock.mockRestore();
+    timeout.mockRestore();
+  }
 });

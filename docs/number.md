@@ -13,11 +13,10 @@ created next to the [sensors](./sensor.md) of the same values; the sensors stay 
 
 **Main zone only.**
 
-They are created by default. You can switch them off during setup, and also later by running setup again to
-reconfigure the integration: on the last page of the manual configuration, choose _Create number entities?_ → _No_.
-Switch them on again the same way, with _Yes_.
+If not needed, you can disable the number entities during (re)configuration of the integration: on the last page of
+the manual configuration, choose _Create number entities?_ → _No_ (default: _Yes_). Enable them again the same way, with _Yes_.
 
-When you switch them off, the integration no longer offers them to the Remote; remove them from your activities and
+When you disable them, the integration no longer offers them to the Remote; remove them from your activities and
 pages as well.
 
 The ranges are the ones in the eISCP documentation. An AVR model with a smaller range sets the nearest value it

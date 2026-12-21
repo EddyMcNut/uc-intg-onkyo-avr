@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import type { ConfigStore as ConfigStoreType } from "../src/configManager.js";
 
 const mockExistsSync = vi.fn();
 const mockReadFileSync = vi.fn();
@@ -21,7 +22,7 @@ describe("configPersistenceManager", () => {
   let ConfigPersistenceManager: any;
   let onConfigSaved: any;
   // A file-backed store on the mocked fs, so the tests can inspect what is written.
-  let newStore: () => unknown;
+  let newStore: () => ConfigStoreType;
 
   beforeAll(async () => {
     const mod = await import("../src/configPersistenceManager.js");
@@ -105,6 +106,16 @@ describe("configPersistenceManager", () => {
       const avr = written.avrs.find((entry: any) => entry.ip === "9.8.7.6");
       expect(avr.idInputSources["10"]).toEqual({ name: "Blu-ray", setting: "discovered" });
       expect(avr.idInputSources["02"].setting).toBe("dont-include");
+    });
+
+    it("keeps the commands for input names learned from the AVR", async () => {
+      const store = newStore();
+      const inputCommands = { INPUT_STRM_BOX: { id: "11", name: "Strm Box" } };
+      store.addAvr({ model: baseParsedConfig.modelName, ip: baseParsedConfig.ipVal, port: 60128, zone: "main", inputCommands });
+      await new ConfigPersistenceManager(onConfigSaved, store).saveManualConfiguration({ ...baseParsedConfig, zoneCountValue: 2 });
+
+      const zones = store.get().avrs!.filter((avr) => avr.ip === baseParsedConfig.ipVal);
+      expect(zones.map((avr) => avr.inputCommands)).toEqual([inputCommands, inputCommands]);
     });
 
     it("persists an empty input selector filter as all", async () => {

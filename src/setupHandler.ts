@@ -2,7 +2,7 @@
 "use strict";
 import * as uc from "@unfoldedcircle/integration-api";
 import { type ConfigStore } from "./configManager.js";
-import { parseBoolean, ENTITY_OPTION_KEYS, pickEntityOptions, LogLevel } from "./configConstants.js";
+import { parseBoolean, parseAutoDetectSetting, ENTITY_OPTION_KEYS, pickEntityOptions, LogLevel } from "./configConstants.js";
 import log from "./loggers.js";
 import { ManualConfigParser, entityOptionsOf, type ManualConfigInput } from "./manualConfigParser.js";
 import { SetupFormBuilder } from "./setupFormBuilder.js";
@@ -10,7 +10,10 @@ import { BackupRestoreManager } from "./backupRestoreManager.js";
 import { ConfigPersistenceManager } from "./configPersistenceManager.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import { DISCOVERED_INPUT_SOURCE, DISCOVER_INPUT_SOURCE } from "./inputSourcePreferences.js";
+import { ZONE_ID_BY_ZONE } from "./zoneMappings.js";
 import { IDLE_SETUP_PAGE, type SetupFlowPage } from "./setupFlowState.js";
+import { SOUND_SETTINGS } from "./soundSettings.js";
+import type { InputSourceProbeResult } from "./setupInputSourceProbe.js";
 
 const logSource = "setupHandler:";
 
@@ -23,7 +26,7 @@ type SetupHost = {
   onConfigCleared: () => Promise<void>;
   log: typeof log;
   configStore: SetupConfigStore;
-  queryInputSources?: (config: { model: string; ip: string; port: number }) => Promise<{ inputs: AvrInput[]; available: boolean; model?: string; ip?: string; port?: number }>;
+  queryInputSources?: (config: { model: string; ip: string; port: number }) => Promise<InputSourceProbeResult>;
 };
 
 export default class SetupHandler {
@@ -52,6 +55,9 @@ export default class SetupHandler {
   }
 
   async handle(msg: uc.SetupDriver): Promise<uc.SetupAction> {
+    // A setup that was aborted half-way must not leave its page behind: the next one would answer with that page.
+    if (msg instanceof uc.DriverSetupRequest || msg instanceof uc.AbortDriverSetup) this.resetSetupFlow();
+
     // Delegate to smaller helpers for clarity and easier testing
     if (msg instanceof uc.DriverSetupRequest) {
       if (msg.reconfigure) {
@@ -70,6 +76,15 @@ export default class SetupHandler {
 
     // Default to complete if nothing else matched
     return new uc.SetupComplete();
+  }
+
+  private resetSetupFlow(): void {
+    this.setupPage = IDLE_SETUP_PAGE;
+    this.pendingManualConfig = {};
+    this.inputSourcesOnlyConfiguration = false;
+    this.integrationOnlyConfiguration = false;
+    this.initialConfiguration = false;
+    this.selectedPhysicalAvr = undefined;
   }
 
   private async handleDriverSetupReconfigure(msg: uc.DriverSetupRequest): Promise<uc.SetupAction | undefined> {
@@ -152,6 +167,7 @@ export default class SetupHandler {
           this.pendingManualConfig = { ...this.pendingManualConfig, model: discovery.model, ipAddress: discovery.ip, port: discovery.port ?? 60128 };
         }
         this.pendingManualConfig = this.applyInputSourceDiscovery(this.pendingManualConfig, discovery.inputs, discovery.available);
+        this.pendingManualConfig = applySoundSettingDiscovery(this.pendingManualConfig, discovery.soundSettings);
         const refreshed = this.configParser.parse(this.pendingManualConfig, this.configStore.get().logLevel ?? "warn");
         this.setupPage = { kind: "manual", page: 2 };
         return this.formBuilder.buildManualConfigPage2(refreshed);
@@ -277,7 +293,15 @@ export default class SetupHandler {
     const completeConfig = this.pendingManualConfig;
     this.pendingManualConfig = {};
     try {
-      return await this.handleManualConfiguration(completeConfig);
+      const result = await this.handleManualConfiguration(completeConfig);
+      if (result instanceof uc.RequestUserInput) {
+        // Not saved, page 1 is shown again. It only submits its own fields, so keep the values of the other pages and
+        // continue through pages 2 and 3: saving page 1 alone would reset every other setting to its default.
+        this.pendingManualConfig = completeConfig;
+        this.setupPage = { kind: "manual", page: 1 };
+        this.integrationOnlyConfiguration = true;
+      }
+      return result;
     } catch (err) {
       log.error("%s Failed to save %s configuration:", logSource, context, err);
       return new uc.SetupError("OTHER");
@@ -313,7 +337,9 @@ export default class SetupHandler {
         volumeDisplay: currentAvr?.volumeDisplay,
         adjustVolumeDispl: currentAvr?.adjustVolumeDispl,
         entityNameStyle: currentAvr?.entityNameStyle,
-        zoneCount: currentAvr && cfg.avrs ? cfg.avrs.filter((a) => a.model === currentAvr.model && a.ip === currentAvr.ip).length : 1,
+        // Up to the highest zone configured: saving drops the zones beyond the count, also for a config without a zone
+        // in between (main and zone 3).
+        zoneCount: Math.max(1, ...(cfg.avrs ?? []).filter((a) => a.model === currentAvr?.model && a.ip === currentAvr?.ip).map((a) => ZONE_ID_BY_ZONE[a.zone] ?? 1)),
         ...pickEntityOptions(currentAvr),
         netMenuDelay: currentAvr?.netMenuDelay,
         networkNavigationMode: currentAvr?.networkNavigationMode,
@@ -401,6 +427,7 @@ export default class SetupHandler {
         })
       : { inputs: [], available: false };
     this.pendingManualConfig = this.applyInputSourceDiscovery(this.pendingManualConfig, discovery.inputs, discovery.available);
+    this.pendingManualConfig = applySoundSettingDiscovery(this.pendingManualConfig, discovery.soundSettings);
     const parsed = this.configParser.parse(this.pendingManualConfig, this.configStore.get().logLevel ?? "warn");
     this.inputSourcePageCount = this.formBuilder.getInputSourcePageCount(parsed);
     this.listeningModePageCount = this.formBuilder.getListeningModePageCount();
@@ -522,4 +549,17 @@ export default class SetupHandler {
 
     return new uc.SetupComplete();
   }
+}
+
+// Fills in the sound setting options still on "auto" with what the AVR answered. A choice of the user, and an answer
+// stored earlier, stay as they are.
+export function applySoundSettingDiscovery(config: ManualConfigInput, found: Record<string, boolean> | undefined): ManualConfigInput {
+  if (!found) return config;
+  const updated = { ...config };
+  for (const setting of SOUND_SETTINGS) {
+    const hasSetting = found[setting.command];
+    if (hasSetting === undefined || parseAutoDetectSetting(updated[setting.entityOption]) !== "auto") continue;
+    updated[setting.entityOption] = hasSetting ? "discovered-yes" : "discovered-no";
+  }
+  return updated;
 }

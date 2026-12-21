@@ -1,7 +1,7 @@
 {
   "name": "uc-intg-onkyo-avr",
   "type": "module",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Onkyo/Pioneer/Integra AVR custom integration for Unfolded Circle Remotes",
   "main": "dist/driver.js",
   "engines": {
@@ -42,20 +42,16 @@
     "url": "https://github.com/EddyMcNut/uc-intg-onkyo-avr/issues"
   },
   "homepage": "https://github.com/EddyMcNut/uc-intg-onkyo-avr",
-  "overrides": {
-    "js-yaml": "3.14.2",
-    "minimatch": "11.0.8"
-  },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/ws": "^8.18.2",
-    "@typescript-eslint/eslint-plugin": "8.74.0",
-    "@typescript-eslint/parser": "8.74.0",
+    "@typescript-eslint/eslint-plugin": "8.76.0",
+    "@typescript-eslint/parser": "8.76.0",
     "@vitest/coverage-v8": "5.1.2",
-    "eslint": "10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "typescript": "6.0.x",
     "vitest": "5.1.2"
   }

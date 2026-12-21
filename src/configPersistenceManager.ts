@@ -85,6 +85,8 @@ export class ConfigPersistenceManager {
       inputSourceLayout: parsedConfig.inputSourceLayoutValue,
       networkInputMarker: parsedConfig.networkInputMarkerValue,
       idInputSources: this.buildInputSources(parsedConfig, parsedConfig.modelName, parsedConfig.ipVal),
+      // Not part of the form: keep the commands that button mappings and activities may use.
+      inputCommands: this.configStore.get().avrs?.find((avr) => avr.model === parsedConfig.modelName && avr.ip === parsedConfig.ipVal)?.inputCommands,
       volumeDisplay: parsedConfig.volumeDisplayValue,
       adjustVolumeDispl: parsedConfig.adjustVolumeDisplValue,
       entityNameStyle: parsedConfig.entityNameStyleValue,
@@ -120,7 +122,9 @@ export class ConfigPersistenceManager {
       this.configStore.addAvr(avrCfg);
     }
 
-    this.configStore.save({ logLevel: parsedConfig.logLevelValue });
+    // Zones of this AVR beyond the chosen number of zones are no longer configured.
+    const avrs = (this.configStore.get().avrs ?? []).filter((avr) => avr.ip !== parsedConfig.ipVal || zones.includes(avr.zone));
+    this.configStore.save({ avrs, logLevel: parsedConfig.logLevelValue });
     setLogLevel(parsedConfig.logLevelValue);
     await this.onConfigSaved();
     return { errors: [], success: true };

@@ -43,7 +43,9 @@ const h = vi.hoisted(() => {
         handlers[event] = handler;
       }),
       getConfigDirPath: vi.fn(() => "/fake/config/dir"),
+      getRemoteVersion: vi.fn(async (): Promise<{ os?: string }> => ({ os: "2.14.0" })),
       addAvailableEntity: vi.fn(),
+      updateAvailableEntity: vi.fn((_entity: { id: string }) => true),
       getAvailableEntities: vi.fn(() => ({
         contains: vi.fn((id: string) => h.availableEntityIds.has(id)),
         removeEntity: vi.fn((id: string) => h.availableEntityIds.delete(id))
@@ -71,6 +73,9 @@ const h = vi.hoisted(() => {
       createTunerPresetsSelectEntity: vi.fn(() => ({ id: "tuner_presets_entity" })),
       createDiracSelectEntity: vi.fn(() => ({ id: "dirac_entity" })),
       createNumberEntities: vi.fn(() => [{ id: "number_entity" }]),
+      createSoundSwitchEntity: vi.fn(() => ({ id: "sound_switch_entity" })),
+      createSoundSelectEntity: vi.fn(() => ({ id: "sound_select_entity" })),
+      remoteSupportsToggleItem: false,
       createBluetoothTxSelectEntity: vi.fn(() => ({ id: "bluetooth_tx_entity" })),
       createRemoteEntity: vi.fn(() => ({ id: "remote_entity" })),
       getListeningModeOptions: vi.fn(() => ["option1"]),
@@ -392,6 +397,33 @@ describe("OnkyoDriver", () => {
       expect(mockDriver.setDeviceState).toHaveBeenCalledWith(uc.DeviceStates.Disconnected);
     });
 
+    it("gives the remote entity a power switch once the Remote reports a firmware that shows it, and only replaces it then", async () => {
+      const avr = { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", createRemoteEntity: true };
+      mockConfigStore.load.mockReturnValue({ avrs: [avr], logLevel: "info" });
+      mockEntityRegistrar.remoteSupportsToggleItem = false;
+      const driver = await createDriver();
+      mockEntityRegistrar.createRemoteEntity.mockClear();
+
+      await driver.offerPowerSwitch(); // 2.14.0
+      expect(mockEntityRegistrar.createRemoteEntity).not.toHaveBeenCalled();
+
+      mockDriver.getRemoteVersion.mockResolvedValueOnce({ os: "2.15.0" }).mockResolvedValueOnce({ os: "2.15.0" });
+      await driver.offerPowerSwitch();
+      await driver.offerPowerSwitch();
+      expect(mockEntityRegistrar.remoteSupportsToggleItem).toBe(true);
+      expect(mockEntityRegistrar.createRemoteEntity).toHaveBeenCalledTimes(1);
+      // updateAvailableEntity sends the Remote the new definition; adding it again would not.
+      expect(mockDriver.updateAvailableEntity.mock.calls.map(([entity]) => entity.id)).toEqual(["remote_entity"]);
+
+      mockDriver.getRemoteVersion.mockRejectedValueOnce(new Error("timeout"));
+      await driver.offerPowerSwitch();
+      expect(mockEntityRegistrar.remoteSupportsToggleItem).toBe(true);
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining("firmware version"), expect.any(String), expect.any(Error));
+
+      mockEntityRegistrar.remoteSupportsToggleItem = false;
+      mockConfigStore.load.mockImplementation(() => ({ avrs: [], logLevel: "info" }));
+    });
+
     it("ExitStandby event calls handleConnect", async () => {
       await createDriver();
 
@@ -517,7 +549,8 @@ describe("OnkyoDriver", () => {
         eiscp,
         "zone2",
         "test",
-        200
+        200,
+        []
       );
     });
 
@@ -535,7 +568,8 @@ describe("OnkyoDriver", () => {
         eiscp,
         "main",
         "test",
-        100
+        100,
+        []
       );
     });
   });
@@ -561,21 +595,40 @@ describe("OnkyoDriver", () => {
       expect((avrStateQuery as unknown as { avrStateQueryService: Record<string, ReturnType<typeof vi.fn>> }).avrStateQueryService.recordQueries).toHaveBeenCalledWith(["z1", "z2"]);
     });
 
-    it("skips zones in standby for non-initial queries", async () => {
+    // An AVR switched on while there was no connection does not report that by itself: a zone last known as off (or not
+    // known at all, when the AVR was unreachable at startup) kept that state after the scheduled reconnect.
+    it("queries every zone after a scheduled reconnect, also zones not known to be on", async () => {
       const driver = await createDriver();
       const eiscp: any = { connected: true };
-      const physicalAVR = "TX-RZ50_1.2.3.4";
 
-      driver.avrInstances.set("z1", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "main" } });
-      driver.avrInstances.set("z2", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2" } });
-
+      driver.avrInstances.set("z1", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", queueThreshold: 1 } });
+      driver.avrInstances.set("z2", { config: { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2", queueThreshold: 1 } });
       mockAvrStateApi.isEntityOn.mockReturnValue(false);
-
       const querySpy = vi.spyOn(driver, "queryAvrState").mockResolvedValue(undefined);
 
-      await driver.queryAllZonesState(physicalAVR, eiscp, "subscription update");
+      await driver.queryAllZonesState("TX-RZ50_1.2.3.4", eiscp, "after scheduled reconnection");
 
-      expect(querySpy).not.toHaveBeenCalled();
+      expect(querySpy.mock.calls.map(([zone]) => zone)).toEqual(["z1", "z2"]);
+    });
+
+    it("forgets the last query of an AVR's zones when its connection is lost, so a quick reconnect queries them again", async () => {
+      const avrs = [
+        { model: "TX-RZ50", ip: "1.2.3.4", zone: "main" },
+        { model: "TX-RZ50", ip: "1.2.3.4", zone: "zone2" },
+        { model: "TX-RZ50", ip: "1.2.3.5", zone: "main" }
+      ];
+      const driver = await createDriver();
+      driver.config = { avrs };
+      const { avrStateQueryService } = (await import("../src/avrStateQuery.js")) as any;
+      const { buildEntityId, buildPhysicalAvrId } = await import("../src/configConstants.js");
+      avrStateQueryService.forgetQuery.mockClear();
+
+      driver.handleAvrAvailability(buildPhysicalAvrId("TX-RZ50", "1.2.3.4"), false);
+      expect(avrStateQueryService.forgetQuery.mock.calls).toEqual([[buildEntityId("TX-RZ50", "1.2.3.4", "main")], [buildEntityId("TX-RZ50", "1.2.3.4", "zone2")]]);
+
+      avrStateQueryService.forgetQuery.mockClear();
+      driver.handleAvrAvailability(buildPhysicalAvrId("TX-RZ50", "1.2.3.4"), true);
+      expect(avrStateQueryService.forgetQuery).not.toHaveBeenCalled();
     });
 
     it("handles empty avrInstances map", async () => {
@@ -656,6 +709,25 @@ describe("OnkyoDriver", () => {
 
       expect(pool.removeEntity).toHaveBeenCalledWith("remote_entity");
       expect(mockDriver.addAvailableEntity).toHaveBeenCalledWith({ id: "remote_entity" });
+    });
+  });
+
+  describe("handleSoundSettingDiscovered", () => {
+    it("reloads the config and creates the entity of the setting the AVR reported", async () => {
+      const avr = { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", createSensors: false };
+      mockConfigStore.load.mockReturnValue({ avrs: [avr], logLevel: "info" });
+      const driver = await createDriver();
+      mockEntityRegistrar.createSoundSwitchEntity.mockClear();
+      mockEntityRegistrar.createSoundSelectEntity.mockClear();
+      mockConfigStore.load.mockReturnValue({ avrs: [{ ...avr, createMusicOptimizerSwitchEntity: "discovered-yes" }], logLevel: "info" });
+
+      driver.handleSoundSettingDiscovered("TX-RZ50_1.2.3.4_main", "music-optimizer");
+
+      // From the reloaded config: a later registration of all entities keeps the new entity.
+      expect(driver.config.avrs[0].createMusicOptimizerSwitchEntity).toBe("discovered-yes");
+      expect(mockEntityRegistrar.createSoundSwitchEntity).toHaveBeenCalledTimes(1);
+      expect(mockEntityRegistrar.createSoundSwitchEntity.mock.calls[0]).toEqual([expect.objectContaining({ command: "music-optimizer" }), "TX-RZ50_1.2.3.4_main", expect.any(Function)]);
+      expect(mockEntityRegistrar.createSoundSelectEntity).not.toHaveBeenCalled();
     });
   });
 

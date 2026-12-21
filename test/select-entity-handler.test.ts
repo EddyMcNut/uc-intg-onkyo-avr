@@ -44,7 +44,7 @@ it("handle returns NotFound when no AVR instance found", async () => {
   const { SelectEntityHandler } = mod as any;
 
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn() };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn() };
   const avrMgr = { get: vi.fn().mockReturnValue(undefined) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, { entitySuffix: "_listening_mode", eiscpCommand: "listening-mode", logLabel: "Listening Mode", getOptions: () => ["stereo"] });
@@ -63,7 +63,7 @@ it("handle returns ServiceUnavailable when no physical connection found", async 
   const { buildPhysicalAvrId } = cfgMod as any;
 
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue(undefined) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue(undefined) };
 
   const model = "TX-RZ50";
   const ip = "192.168.1.100";
@@ -88,7 +88,7 @@ it("handle returns BadRequest for unknown command", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -110,7 +110,7 @@ function makeCycleHandler() {
     const { SelectEntityHandler } = mod as any;
     const mockEiscp = makeMockEiscp(true);
     const driver = { updateEntityAttributes: vi.fn() };
-    const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+    const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
     const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
     const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
       entitySuffix: "_listening_mode",
@@ -156,7 +156,7 @@ it("handle returns Ok for SelectOption (stereo)", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -180,7 +180,7 @@ it("handle returns Ok for SelectFirst", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -203,7 +203,7 @@ it("handle returns Ok for SelectLast", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -226,7 +226,7 @@ it("handle returns Ok for SelectNext", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -249,7 +249,7 @@ it("handle wraps around for SelectNext with cycle at end", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -272,7 +272,7 @@ it("handle returns Ok for SelectPrevious", async () => {
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -295,7 +295,7 @@ it("handle wraps around for SelectPrevious with cycle at beginning", async () =>
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -318,7 +318,7 @@ it("handle uses the custom send path instead of eiscp.command when one is given"
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue(undefined);
 
@@ -347,7 +347,7 @@ it("handle shows the option the sender resolved the selection to", async () => {
   const { SelectEntityHandler } = (await import("../src/selectEntityHandler.js")) as any;
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue("STRKSTAD (DAB)");
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {
@@ -369,7 +369,7 @@ it("handle walks the station list with SelectNext and SelectFirst", async () => 
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
   const sendOptionToAvr = vi.fn().mockResolvedValue(undefined);
 
@@ -395,7 +395,7 @@ it("handle returns BadRequest and sends nothing when no station is known", async
 
   const mockEiscp = makeMockEiscp(true);
   const driver = { updateEntityAttributes: vi.fn() };
-  const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+  const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
   const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
   const handler = new SelectEntityHandler(driver, connMgr, avrMgr, { entitySuffix: "_tuner_presets", eiscpCommand: "preset", logLabel: "Tuner Presets", getOptions: () => [] });

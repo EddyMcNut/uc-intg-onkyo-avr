@@ -1,3 +1,4 @@
+import { AvrStateManager } from "../src/avrState.js";
 import { extractNetworkServiceCode, isTuneInPresetCommand } from "../src/eiscpCommandWorkflow.js";
 import { testMediaBrowser, testMediaBrowserServices } from "./helpers/mediaBrowserServices.js";
 import { testAvrContexts } from "./helpers/contexts.js";
@@ -162,7 +163,6 @@ describe("zone-agnostic processor branches", () => {
     const state = {
       getSource: () => "net",
       getSubSource: () => "",
-      getEntitiesBySource: () => [],
       getEntitiesByPhysicalAvrAndSource: () => [],
       setSource: () => true,
       setSubSource: () => true,
@@ -185,6 +185,28 @@ describe("zone-agnostic processor branches", () => {
     expect(processor.eiscpInstance.raw).toHaveBeenCalledTimes(3);
     await processor.handleIfa("M 1.2.3.4 main", "main", undefined, async () => undefined);
     await processor.handleIfa("M 1.2.3.4 main", "main", { audioInputValue: "PCM", audioOutputValue: "Stereo", listeningMode: "stereo" }, async () => undefined);
+  });
+
+  it("applies audio information only to zones of the AVR that reported it", async () => {
+    const [main, zone2, otherAvr] = ["A 1.2.3.4 main", "A 1.2.3.4 zone2", "B 1.2.3.5 main"];
+    const state = new AvrStateManager();
+    for (const zone of [main, zone2, otherAvr]) {
+      state.setPowerState(zone, "on");
+      state.setSource(zone, "bd");
+    }
+    const driver = { updateEntityAttributes: vi.fn() } as any;
+    const processor = new ZoneAgnosticUpdateProcessor(driver, { avrs: [] }, {} as any, state, testAvrContexts, testMediaBrowserServices, testConfigStore);
+    const onAudioFormatChanged = vi.fn(async () => undefined);
+
+    await processor.handleIfa(main, "main", { audioInputValue: "PCM", audioOutputValue: "Stereo", listeningMode: "Stereo" }, onAudioFormatChanged);
+
+    expect(onAudioFormatChanged.mock.calls).toEqual([
+      [main, "PCM"],
+      [zone2, "PCM"]
+    ]);
+    const updated = driver.updateEntityAttributes.mock.calls.map(([id]: [string]) => id);
+    expect(updated).toContain(`${zone2}_audio_input_sensor`);
+    expect(updated.filter((id: string) => id.startsWith(otherAvr))).toEqual([]);
   });
 
   it("covers service lookup and TuneIn configuration branches", async () => {

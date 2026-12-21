@@ -69,7 +69,7 @@ describe("number entity definitions", () => {
 
 describe("NumberEntityHandler", () => {
   function handlerWith(eiscp: Record<string, unknown>) {
-    const connectionManager = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: { connected: true, ...eiscp } }) };
+    const connectionManager = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: { connected: true, ...eiscp } }) };
     const instances = new Map([[ZONE, { config: { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" } }]]);
     return new NumberEntityHandler(connectionManager as never, instances as never);
   }
@@ -177,6 +177,8 @@ describe("registration (opt-in, next to everything that is there already)", () =
       diracHandler: handler,
       bluetoothTxHandler: handler,
       numberHandler: handler,
+      soundSwitchHandler: handler,
+      soundSelectHandlers: new Map(),
       remoteEntityCommandHandler: handler,
       sharedCommandHandler: vi.fn(),
       registerEntity: (entity: uc.Entity) => registered.push(entity.id),
@@ -193,6 +195,13 @@ describe("registration (opt-in, next to everything that is there already)", () =
       createRemoteEntity: true,
       createTunerPresets: "alphabetical",
       createDiracSelectEntity: true,
+      createMusicOptimizerSwitchEntity: false,
+      createCinemaFilterSwitchEntity: false,
+      createDynamicEqSwitchEntity: false,
+      createLoudnessManagementSwitchEntity: false,
+      createDolbyVolumeSelectEntity: false,
+      createDynamicVolumeSelectEntity: false,
+      createLateNightSelectEntity: false,
       ...overrides
     };
     coordinator.register(

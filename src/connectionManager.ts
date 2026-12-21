@@ -6,7 +6,7 @@ import { ReconnectionManager } from "./reconnectionManager.js";
 import { AvrConfig, IntegrationConfig, DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import EiscpDriver from "./eiscp.js";
 import { PhysicalConnection, CreateCommandReceiverFn, QueryAllZonesStateFn, EiscpDriverFactory, type AvrStateApi } from "./types.js";
-import { CONNECTION_TIMEOUT } from "./constants.js";
+import { COMMAND_CONNECT_DEADLINE, CONNECTION_TIMEOUT, REMOTE_CONNECT_FAST_RETRY_WINDOW } from "./constants.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 
 const logSource = "connectionManager:";
@@ -31,6 +31,8 @@ export default class ConnectionManager {
   private readonly onAvailabilityChange?: AvailabilityChangeFn;
   // AVRs whose reconnect waits until another client is done with them (see whileReconnectHeld).
   private readonly reconnectHeld = new Set<string>();
+  // The state query after a reconnect running per AVR.
+  private readonly stateQueries = new Map<string, Promise<void>>();
   // AVRs whose entities were reported unavailable and not reported available again since.
   private readonly unavailable = new Set<string>();
 
@@ -149,15 +151,20 @@ export default class ConnectionManager {
     }
   }
 
-  scheduleReconnect(physicalAVR: string, physicalConnection: PhysicalConnection, avrConfig: AvrConfig): void {
+  private scheduleReconnect(physicalAVR: string, physicalConnection: PhysicalConnection, avrConfig: AvrConfig): void {
     this.reconnectionManager.scheduleReconnection(
       physicalAVR,
       physicalConnection.eiscp,
       { model: avrConfig.model, host: avrConfig.ip, port: avrConfig.port },
       // Keep retrying until success (calling code cancels if appropriate); skip when something else reconnected first.
       () => physicalConnection.eiscp.connected,
-      async (avr) => this.queryAllZonesState(avr, physicalConnection.eiscp, "after scheduled reconnection")
+      (avr) => this.queryState(avr, physicalConnection.eiscp, "after scheduled reconnection")
     );
+  }
+
+  // See ReconnectionManager.cancellationCheck.
+  reconnectCancellationCheck(physicalAVR: string): () => boolean {
+    return this.reconnectionManager.cancellationCheck(physicalAVR);
   }
 
   // Whether a reconnect for this AVR is running now or waits for its timer.
@@ -165,23 +172,68 @@ export default class ConnectionManager {
     return { running: this.reconnectionManager.isReconnecting(physicalAVR), scheduled: this.reconnectionManager.hasScheduledReconnection(physicalAVR) };
   }
 
-  async attemptReconnection(physicalAVR: string, context: string = "Reconnection"): Promise<{ success: boolean }> {
-    const conn = this.physicalConnections.get(physicalAVR);
-    if (!conn) {
-      return { success: false };
+  // The one way to bring an existing connection back, whoever needs it: the Remote connecting or waking up, a
+  // subscription or a command. Returns whether it is up. Callers that come while attempts run share them. Once the
+  // connection is up the state of all zones is queried (see stateQueried); when it fails, retries are scheduled.
+  async ensureConnected(physicalAVR: string, context: string, restartRetries = false): Promise<boolean> {
+    const connection = this.physicalConnections.get(physicalAVR);
+    if (!connection?.avrConfig) return false;
+    const { eiscp, avrConfig } = connection;
+    if (eiscp.connected) return true;
+
+    const isCancelled = this.reconnectionManager.cancellationCheck(physicalAVR);
+    const { success } = await this.reconnectionManager.attemptReconnection(physicalAVR, eiscp, { model: avrConfig.model, host: avrConfig.ip, port: avrConfig.port }, context);
+    if (success) {
+      this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
+      void this.queryState(physicalAVR, eiscp, `after ${context}`);
+    } else if (!isCancelled()) {
+      if (restartRetries) this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
+      // An AVR that is back later does not report itself: without a retry its entities stay unavailable until the next
+      // command or subscription.
+      if (!this.reconnectionManager.hasScheduledReconnection(physicalAVR)) this.scheduleReconnect(physicalAVR, connection, connection.avrConfig ?? avrConfig);
     }
-    const avr = conn.avrConfig;
-    if (!avr) return { success: false };
-    try {
-      const result = await this.reconnectionManager.attemptReconnection(physicalAVR, conn.eiscp, { model: avr.model, host: avr.ip, port: avr.port }, context);
-      if (result.success) {
-        this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
-      }
-      return result;
-    } catch (err) {
-      log.warn(`${logSource} [${physicalAVR}] Reconnection attempt failed:`, err);
-      return { success: false };
-    }
+    return success;
+  }
+
+  // ensureConnected for the Remote connecting or waking up: an activity command usually follows within seconds, so
+  // failed attempts follow each other quickly for REMOTE_CONNECT_FAST_RETRY_WINDOW instead of waiting out each
+  // attempt's timeout.
+  async reconnectForRemote(physicalAVR: string): Promise<boolean> {
+    if (this.physicalConnections.get(physicalAVR)?.eiscp.connected) return true;
+    this.reconnectionManager.hurry(physicalAVR, REMOTE_CONNECT_FAST_RETRY_WINDOW);
+    return this.ensureConnected(physicalAVR, "Remote connect");
+  }
+
+  // ensureConnected for a command: attempts follow each other quickly, and the answer comes within
+  // COMMAND_CONNECT_DEADLINE: long enough for the Remote's Wi-Fi to come back right after it woke up, short enough that
+  // a button press on an AVR that is off does not hang. Someone is using the AVR now, so when it fails the retries start
+  // over with a short delay instead of one that grew during a long outage. On false the caller should return StatusCodes.Timeout.
+  async ensureConnectedForCommand(physicalAVR: string, entityId: string): Promise<boolean> {
+    if (this.physicalConnections.get(physicalAVR)?.eiscp.connected) return true;
+    log.info("%s [%s] Command received while disconnected, connecting...", logSource, entityId);
+    this.reconnectionManager.hurry(physicalAVR, COMMAND_CONNECT_DEADLINE);
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), COMMAND_CONNECT_DEADLINE)));
+    const connected = await Promise.race([this.ensureConnected(physicalAVR, "command", true), deadline]);
+    clearTimeout(timer);
+    if (!connected) log.warn("%s [%s] Could not send command, AVR not reachable within %dms", logSource, entityId, COMMAND_CONNECT_DEADLINE);
+    return connected;
+  }
+
+  // Resolves when the state query that follows a reconnect is done (at once when none runs).
+  async stateQueried(physicalAVR: string): Promise<void> {
+    await this.stateQueries.get(physicalAVR);
+  }
+
+  // One state query at a time per AVR: all callers of a shared reconnect end up here.
+  private queryState(physicalAVR: string, eiscp: EiscpDriver, context: string): Promise<void> {
+    const running = this.stateQueries.get(physicalAVR);
+    if (running) return running;
+    const query = this.queryAllZonesState(physicalAVR, eiscp, context)
+      .catch((err) => log.warn("%s [%s] Failed to query the state (%s): %s", logSource, physicalAVR, context, err))
+      .finally(() => this.stateQueries.delete(physicalAVR));
+    this.stateQueries.set(physicalAVR, query);
+    return query;
   }
 
   // Run `fn` while another client talks to the AVR, such as setup's input-source probe. The AVR keeps one connection
@@ -204,10 +256,6 @@ export default class ConnectionManager {
 
   cancelAllScheduledReconnections(): void {
     this.reconnectionManager.cancelAllScheduledReconnections();
-  }
-
-  cancelScheduledReconnection(physicalAVR: string): void {
-    this.reconnectionManager.cancelScheduledReconnection(physicalAVR);
   }
 
   disconnectAll(): void {

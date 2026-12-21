@@ -22,6 +22,8 @@ import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
 import { ChangedOnlyIntegrationAPI } from "./changedOnlyIntegrationApi.js";
 import { NumberEntityHandler } from "./numberEntities.js";
+import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SOUND_SETTINGS, SoundSwitchHandler, soundSelectSpec, soundSettingCommands } from "./soundSettings.js";
+import { supportsToggleItem } from "./remoteFirmware.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, type AvrStateApi } from "./types.js";
 import { AvrContextRegistry } from "./avrContext.js";
@@ -36,6 +38,7 @@ import { ALL_SUFFIXES, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.
 import { AvrInfoRefresh } from "./avrInfoRefresh.js";
 import { AvrInfoApplier } from "./avrInfoApplier.js";
 import { EntityPublisher } from "./entityPublisher.js";
+import { createListeningModeSend } from "./listeningModeSelection.js";
 import { createTunerPresetRecall } from "./tunerPresetRecall.js";
 import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, createBluetoothTxSend } from "./bluetoothTransmitter.js";
 
@@ -73,6 +76,8 @@ export default class Driver {
   private diracHandler: SelectEntityHandler;
   private bluetoothTxHandler: SelectEntityHandler;
   private numberHandler: NumberEntityHandler;
+  private readonly soundSwitchHandler: SoundSwitchHandler;
+  private readonly soundSelectHandlers: ReadonlyMap<string, SelectEntityHandler>;
   private remoteEntityCommandHandler: remoteEntityCommandHandler;
   private subscriptionHandler: SubscriptionHandler;
   private connectCoordinator: ConnectCoordinator;
@@ -128,7 +133,9 @@ export default class Driver {
       getOptions: (avrEntry) => {
         const audioFormat = this.avrStateApi.getAudioFormat(avrEntry);
         return this.entityRegistrar.getListeningModeOptions(audioFormat !== "unknown" ? audioFormat : undefined, avrEntry);
-      }
+      },
+      sendOptionToAvr: createListeningModeSend(this.avrContexts),
+      showBeforeSending: true
     });
     this.inputSelectorHandler = new SelectEntityHandler(this.driver, this.connectionManager, this.avrInstances, {
       entitySuffix: "_input_selector",
@@ -159,6 +166,18 @@ export default class Driver {
       showOnlyAvrReports: true
     });
     this.numberHandler = new NumberEntityHandler(this.connectionManager, this.avrInstances);
+    this.soundSwitchHandler = new SoundSwitchHandler(this.connectionManager, this.avrInstances);
+    this.soundSelectHandlers = new Map(
+      SOUND_SELECTS.map((setting) => [
+        setting.suffix,
+        new SelectEntityHandler(
+          this.driver,
+          this.connectionManager,
+          this.avrInstances,
+          soundSelectSpec(setting, (avrEntry) => (setting.command === LATE_NIGHT_COMMAND ? this.avrContexts.forEntity(avrEntry)?.lateNightOptions : undefined))
+        )
+      ])
+    );
     this.remoteEntityCommandHandler = new remoteEntityCommandHandler(this.driver, this.connectionManager, this.avrInstances, this.avrStateApi, this.avrContexts);
     this.subscriptionHandler = new SubscriptionHandler(this.connectionManager, this.avrInstances, this.avrStateQuery);
     this.entityPublisher = new EntityPublisher({
@@ -183,13 +202,7 @@ export default class Driver {
     this.entityRegistrationCoordinator = this.createEntityRegistrationCoordinator();
 
     // Create connect coordinator — orchestrates physical connections, zone instances, and initial queries
-    this.connectCoordinator = new ConnectCoordinator(
-      this.connectionManager,
-      this.avrInstances,
-      this.queryAvrState.bind(this),
-      this.queryAllZonesState.bind(this),
-      this.createAvrSpecificConfig.bind(this)
-    );
+    this.connectCoordinator = new ConnectCoordinator(this.connectionManager, this.avrInstances, this.queryAvrState.bind(this), this.createAvrSpecificConfig.bind(this));
     this.setupDriverEvents();
     this.setupEventHandlers();
     log.info("%s Loaded config at startup: %o", logSource, this.config);
@@ -297,6 +310,8 @@ export default class Driver {
       diracHandler: this.diracHandler,
       bluetoothTxHandler: this.bluetoothTxHandler,
       numberHandler: this.numberHandler,
+      soundSwitchHandler: this.soundSwitchHandler,
+      soundSelectHandlers: this.soundSelectHandlers,
       remoteEntityCommandHandler: this.remoteEntityCommandHandler,
       sharedCommandHandler: this.sharedCmdHandler.bind(this),
       registerEntity: (entity, avrEntry) => this.entityPublisher.registerEntity(entity, avrEntry),
@@ -343,11 +358,32 @@ export default class Driver {
     this.avrInfoApplier.apply(entityId);
   }
 
+  // All zones of an AVR share the learned listening modes, so each gets the simple command for a new one.
+  private handleListeningModeLearned(entityId: string): void {
+    const physicalAVR = physicalAvrIdFromEntityId(entityId);
+    for (const avrConfig of this.config.avrs ?? []) {
+      if (buildPhysicalAvrId(avrConfig.model, avrConfig.ip) === physicalAVR) this.entityPublisher.publishLearnedCommands(avrConfig);
+    }
+  }
+
+  // A sound setting on "auto" that the AVR reported is stored as discovered: create its entity now. The config is
+  // reloaded first, as a later registration of all entities (registerAvailableEntities) drops an entity its config no
+  // longer creates.
+  private handleSoundSettingDiscovered(entityId: string, command: string): void {
+    this.config = this.configStore.load();
+    const avrConfig = this.config.avrs?.find((avr) => buildEntityId(avr.model, avr.ip, avr.zone) === entityId);
+    const setting = SOUND_SETTINGS.find((s) => s.command === command);
+    if (avrConfig && setting) this.entityRegistrationCoordinator.registerSoundEntity(avrConfig, setting);
+  }
+
   // Grey out (or restore) every entity of an AVR's configured zones when its TCP connection drops (or comes back).
   private handleAvrAvailability(physicalAVR: string, available: boolean): void {
     const zoneEntityIds = (this.config.avrs ?? [])
       .filter((avrConfig) => buildPhysicalAvrId(avrConfig.model, avrConfig.ip) === physicalAVR)
       .map((avrConfig) => buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone));
+    // A query sent before the connection was lost says nothing about the state after it: without this, a connection that
+    // is back within seconds was not queried, as if that query were still recent.
+    if (!available) for (const zoneEntityId of zoneEntityIds) this.avrStateQuery.forgetQuery(zoneEntityId);
     setZoneEntitiesAvailability(this.driver, zoneEntityIds, available, this.avrStateApi);
   }
 
@@ -370,6 +406,8 @@ export default class Driver {
       return this.runEventHandler("Connect", async () => {
         log.info(`${logSource} ===== CONNECT EVENT RECEIVED =====`);
         log.info(`${logSource} Driver version: ${this.driverVersion}`);
+        // Not awaited: connecting the AVRs does not depend on it.
+        void this.offerPowerSwitch();
         await this.handleConnect();
       });
     });
@@ -402,23 +440,17 @@ export default class Driver {
     const queueThreshold = instance?.config.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD;
 
     // Delegate to query service (includes its own debounce guard)
-    await this.avrStateQuery.queryAvrState(avrEntry, eiscp, zone, context, queueThreshold);
+    await this.avrStateQuery.queryAvrState(avrEntry, eiscp, zone, context, queueThreshold, instance ? soundSettingCommands(instance.config) : []);
   }
 
-  // Query state for all zones of a physical AVR
+  // Query state for all zones of a physical AVR after it was (re)connected. Also zones last known as off, or not known
+  // yet: they can have been switched on while there was no connection, and the AVR does not report that by itself.
   private async queryAllZonesState(physicalAVR: string, eiscp: EiscpDriver, context: string): Promise<void> {
     const queried: string[] = [];
     let firstZone = true;
     for (const [avrEntry, instance] of this.avrInstances) {
       const entryPhysicalAVR = buildPhysicalAvrId(instance.config.model, instance.config.ip);
       if (entryPhysicalAVR === physicalAVR) {
-        // For non-initial queries, only query zones that are powered on Initial queries (after connection) will query all zones to get power state
-        const isInitialQuery = context.includes("after reconnection") || context.includes("after connection");
-        if (!isInitialQuery && !this.avrStateApi.isEntityOn(avrEntry)) {
-          log.debug("%s [%s] Skipping query for zone in standby (%s)", logSource, avrEntry, context);
-          continue;
-        }
-
         const queueThreshold = instance.config.queueThreshold ?? DEFAULT_QUEUE_THRESHOLD;
         // Wait between zones (except first) to give AVR time to process
         if (!firstZone) {
@@ -453,6 +485,22 @@ export default class Driver {
     };
   }
 
+  // Give the page of the remote entities a power switch if the Remote's firmware knows that item.
+  private async offerPowerSwitch(): Promise<void> {
+    try {
+      const { os } = await this.driver.getRemoteVersion();
+      const supported = supportsToggleItem(os);
+      log.info("%s Remote firmware %s, power switch on the remote entity page: %s", logSource, os ?? "unknown", supported ? "yes" : "no");
+      if (supported === this.entityRegistrar.remoteSupportsToggleItem) return;
+      this.entityRegistrar.remoteSupportsToggleItem = supported;
+      for (const avrConfig of this.config.avrs ?? []) {
+        if (avrConfig.createRemoteEntity === true) this.entityPublisher.updateRemoteEntity(avrConfig);
+      }
+    } catch (err) {
+      log.warn("%s Could not ask the Remote's firmware version, the remote entity page keeps its current power control: %s", logSource, err);
+    }
+  }
+
   private async handleConnect() {
     // Reload config to get latest AVR list
     const nextConfig = this.configStore.load();
@@ -473,10 +521,15 @@ export default class Driver {
           this.mediaBrowser,
           this.configStore,
           this.driverVersion,
-          this.handleAvrInfo.bind(this)
+          this.handleAvrInfo.bind(this),
+          this.handleListeningModeLearned.bind(this),
+          this.handleSoundSettingDiscovered.bind(this)
         );
       },
-      (avrSpecificConfig, eiscp, commandReceiver) => new CommandSender(this.driver, avrSpecificConfig, eiscp, this.avrStateApi, commandReceiver, this.avrContexts, this.mediaBrowser)
+      (avrSpecificConfig, eiscp, commandReceiver) =>
+        new CommandSender(this.driver, avrSpecificConfig, eiscp, this.avrStateApi, commandReceiver, this.avrContexts, this.mediaBrowser, (entityId) =>
+          this.connectionManager.ensureConnectedForCommand(buildPhysicalAvrId(avrSpecificConfig.model!, avrSpecificConfig.ip!), entityId)
+        )
     );
 
     if (hasInstances) {

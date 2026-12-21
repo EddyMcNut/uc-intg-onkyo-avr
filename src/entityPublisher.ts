@@ -6,7 +6,7 @@ import { buildEntityId, type AvrConfig } from "./configConstants.js";
 import type EntityRegistrar from "./entityRegistrar.js";
 import type { EntityRegistrationCoordinator } from "./entityRegistrationCoordinator.js";
 import log from "./loggers.js";
-import { SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.js";
+import { REMOTE_SUFFIX, SELECT_SUFFIXES, baseEntityIdOf } from "./sensorSuffixes.js";
 import type { AvrInstance } from "./types.js";
 
 const logSource = "entityPublisher:";
@@ -58,6 +58,32 @@ export class EntityPublisher {
     const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
     const handler = this.d.remoteEntityCommandHandler.handle.bind(this.d.remoteEntityCommandHandler);
     this.registerEntity(this.d.entityRegistrar.createRemoteEntity(avrEntry, handler), avrEntry);
+  }
+
+  // Replace the remote entity and tell the Remote (entity_available): it keeps the definition it read before, also when
+  // the user removes the entity and adds it again, so a page that changed while connected would not reach it.
+  updateRemoteEntity(avrConfig: AvrConfig): void {
+    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
+    const handler = this.d.remoteEntityCommandHandler.handle.bind(this.d.remoteEntityCommandHandler);
+    const entity = this.d.entityRegistrar.createRemoteEntity(avrEntry, handler);
+    if (this.d.driver.updateAvailableEntity(entity)) log.info("%s [%s] Remote told about the updated entity: %s", logSource, avrEntry, entity.id);
+  }
+
+  // Offer simple commands learned since the entities were registered. Only adds, and tells the Remote only when there is
+  // something new: a Remote that supports it then updates the entity, an older one when it loads the entities again.
+  publishLearnedCommands(avrConfig: AvrConfig): void {
+    const avrEntry = buildEntityId(avrConfig.model, avrConfig.ip, avrConfig.zone);
+    const learned = this.d.entityRegistrar.getLearnedSimpleCommands(avrEntry);
+    for (const entityId of [avrEntry, `${avrEntry}${REMOTE_SUFFIX}`]) {
+      const entity = this.d.driver.getAvailableEntities().getEntity(entityId);
+      if (!entity) continue;
+      const offered = (entity.options?.simple_commands ?? []) as string[];
+      const added = learned.filter((command) => !offered.includes(command));
+      if (added.length === 0) continue;
+      entity.options = { ...entity.options, simple_commands: [...offered, ...added] };
+      this.d.driver.updateAvailableEntity(entity);
+      log.info("%s [%s] new simple commands for names learned from the AVR: %s", logSource, entityId, added.join(", "));
+    }
   }
 
   // Replace the available definition so managers that ignore updates to uninstantiated entities refresh it.

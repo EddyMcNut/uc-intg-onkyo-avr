@@ -2,7 +2,7 @@
 // inactive (core-api entities README, "States"). Entities that are not configured are skipped by the library
 // (updateEntityAttributes returns false), so this can address every possible entity of a zone.
 import * as uc from "@unfoldedcircle/integration-api";
-import { SENSOR_SUFFIXES, SELECT_SUFFIXES, REMOTE_SUFFIX, NUMBER_SUFFIXES } from "./sensorSuffixes.js";
+import { SENSOR_SUFFIXES, SELECT_SUFFIXES, REMOTE_SUFFIX, NUMBER_SUFFIXES, SWITCH_SUFFIXES } from "./sensorSuffixes.js";
 import type { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
 
@@ -11,7 +11,8 @@ const logSource = "entityAvailability:";
 // Mark every entity of the given zones as UNAVAILABLE (available = false), or restore their state (available = true).
 // On restore, the media player and remote get their state from the last known AVR state, and sensors and selects
 // are set to ON: their values are refreshed by the queries that follow a reconnect, but a sensor that receives no new
-// value (e.g. video information without a video source) must not stay greyed out.
+// value (e.g. video information without a video source) must not stay greyed out. A switch has its value in its state,
+// so it is UNKNOWN until that query is answered.
 export function setZoneEntitiesAvailability(driver: uc.IntegrationAPI, zoneEntityIds: readonly string[], available: boolean, avrStateApi: AvrStateApi): void {
   for (const zoneEntityId of zoneEntityIds) {
     log.info("%s [%s] entities %s", logSource, zoneEntityId, available ? "available again" : "unavailable (AVR connection lost)");
@@ -30,6 +31,9 @@ export function setZoneEntitiesAvailability(driver: uc.IntegrationAPI, zoneEntit
     }
     for (const suffix of NUMBER_SUFFIXES) {
       driver.updateEntityAttributes(`${zoneEntityId}${suffix}`, { [uc.NumberAttributes.State]: available ? uc.NumberStates.On : uc.NumberStates.Unavailable });
+    }
+    for (const suffix of SWITCH_SUFFIXES) {
+      driver.updateEntityAttributes(`${zoneEntityId}${suffix}`, { [uc.SwitchAttributes.State]: available ? uc.SwitchStates.Unknown : uc.SwitchStates.Unavailable });
     }
   }
 }

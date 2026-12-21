@@ -69,4 +69,15 @@ describe("SetupFormBuilder", () => {
     expect(setting.field.dropdown.items[1].id).toBe("TX-NR7100 192.168.1.3");
     expect(form.title).toContain("listening modes");
   });
+
+  it("lists a discovered choice of a sound switch option only while it is the current value", () => {
+    const ids = (value: string) =>
+      (new SetupFormBuilder().buildManualConfigPage3(values({ createMusicOptimizerSwitchEntityValue: value })).settings as any[])
+        .find((setting) => setting.id === "createMusicOptimizerSwitchEntity")
+        .field.dropdown.items.map((item: { id: string }) => item.id);
+    expect(ids("auto")).toEqual(["auto", "yes", "no"]);
+    expect(ids("yes")).toEqual(["auto", "yes", "no"]);
+    expect(ids("discovered-yes")).toEqual(["auto", "yes", "discovered-yes", "no"]);
+    expect(ids("discovered-no")).toEqual(["auto", "yes", "no", "discovered-no"]);
+  });
 });

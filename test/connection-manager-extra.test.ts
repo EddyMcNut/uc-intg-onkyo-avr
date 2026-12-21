@@ -142,84 +142,6 @@ it("clearAllConnections disconnects and clears map", async () => {
   expect(cm.getPhysicalConnection("avr1")).toBeUndefined();
 });
 
-describe("attemptReconnection", () => {
-  it("returns false when no connection exists", async () => {
-    const mod = await import("../src/connectionManager.js");
-    const CM = mod.default as any;
-    const reconMod = await import("../src/reconnectionManager.js");
-    const { ReconnectionManager } = reconMod as any;
-
-    const reconMgr = new ReconnectionManager();
-    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-    const result = await cm.attemptReconnection("nonexistent");
-    expect(result).toEqual({ success: false });
-  });
-
-  it("returns false when avrConfig is missing", async () => {
-    const mod = await import("../src/connectionManager.js");
-    const CM = mod.default as any;
-    const reconMod = await import("../src/reconnectionManager.js");
-    const { ReconnectionManager } = reconMod as any;
-
-    const reconMgr = new ReconnectionManager();
-    const cm = new CM(reconMgr, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-    const eiscp = { connected: false } as any;
-    cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any, avrConfig: undefined });
-
-    const result = await cm.attemptReconnection("avr1");
-    expect(result).toEqual({ success: false });
-  });
-
-  it("cancels scheduled reconnection on successful attempt", async () => {
-    const mod = await import("../src/connectionManager.js");
-    const CM = mod.default as any;
-
-    class StubReconSuccess {
-      async attemptReconnection() {
-        return { success: true };
-      }
-      cancelScheduledReconnection = vi.fn();
-      cancelAllScheduledReconnections() {}
-    }
-
-    const stub = new StubReconSuccess();
-    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-    const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
-    const eiscp = { connected: false } as any;
-    cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any, avrConfig: avrCfg });
-
-    const result = await cm.attemptReconnection("avr1");
-    expect(result).toEqual({ success: true });
-    expect(stub.cancelScheduledReconnection).toHaveBeenCalledWith("avr1");
-  });
-
-  it("catches error from reconnection manager and returns false", async () => {
-    const mod = await import("../src/connectionManager.js");
-    const CM = mod.default as any;
-
-    class StubReconError {
-      async attemptReconnection() {
-        throw new Error("reconnect failed");
-      }
-      cancelScheduledReconnection = vi.fn();
-      cancelAllScheduledReconnections() {}
-    }
-
-    const stub = new StubReconError();
-    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-    const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
-    const eiscp = { connected: false } as any;
-    cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any, avrConfig: avrCfg });
-
-    const result = await cm.attemptReconnection("avr1");
-    expect(result).toEqual({ success: false });
-  });
-});
-
 describe("createAndConnect", () => {
   it("schedules reconnect when connection fails", async () => {
     const mod = await import("../src/connectionManager.js");
@@ -306,32 +228,6 @@ describe("createAndConnect", () => {
     await cm.createAndConnect("M 1.2.3.4", avrCfg as any, createCommandReceiver);
 
     expect(eiscp.connect).toHaveBeenCalled();
-  });
-});
-
-describe("attemptReconnection with failed result", () => {
-  it("does not cancel when attemptReconnection returns false", async () => {
-    const mod = await import("../src/connectionManager.js");
-    const CM = mod.default as any;
-
-    class StubReconFail {
-      async attemptReconnection() {
-        return { success: false };
-      }
-      cancelScheduledReconnection = vi.fn();
-      cancelAllScheduledReconnections() {}
-    }
-
-    const stub = new StubReconFail();
-    const cm = new CM(stub as any, async () => {}, testAvrContexts, testConfigStore, { createEiscpDriver: () => "v" });
-
-    const avrCfg = { model: "M", ip: "1.2.3.4", port: 60128 };
-    const eiscp = { connected: false } as any;
-    cm.setPhysicalConnection("avr1", { eiscp, commandReceiver: {} as any, avrConfig: avrCfg });
-
-    const result = await cm.attemptReconnection("avr1");
-    expect(result).toEqual({ success: false });
-    expect(stub.cancelScheduledReconnection).not.toHaveBeenCalled();
   });
 });
 

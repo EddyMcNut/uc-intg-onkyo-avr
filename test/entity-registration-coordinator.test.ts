@@ -27,6 +27,8 @@ function createDependencies() {
       diracHandler: { handle: vi.fn() } as never,
       bluetoothTxHandler: { handle: vi.fn() } as never,
       numberHandler: { handle: vi.fn() } as never,
+      soundSwitchHandler: { handle: vi.fn() } as never,
+      soundSelectHandlers: new Map(),
       remoteEntityCommandHandler: { handle: vi.fn() } as never,
       sharedCommandHandler: vi.fn(),
       registerEntity: (entity: { id: string }, entityId: string) => registered.push({ entity, entityId }),
@@ -48,7 +50,14 @@ const config = {
   createTunerPresets: false,
   createDiracSelectEntity: false,
   createBluetoothTxSelectEntity: false,
-  createNumberEntities: false
+  createNumberEntities: false,
+  createMusicOptimizerSwitchEntity: false,
+  createCinemaFilterSwitchEntity: false,
+  createDynamicEqSwitchEntity: false,
+  createLoudnessManagementSwitchEntity: false,
+  createDolbyVolumeSelectEntity: false,
+  createDynamicVolumeSelectEntity: false,
+  createLateNightSelectEntity: false
 } as never;
 
 describe("EntityRegistrationCoordinator", () => {

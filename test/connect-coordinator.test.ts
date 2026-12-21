@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import path from "path";
 
 it("connect returns false when no avrs configured", async () => {
@@ -9,19 +9,13 @@ it("connect returns false when no avrs configured", async () => {
   const connMgr = {
     getPhysicalConnection: () => undefined,
     createAndConnect: async () => {},
-    attemptReconnection: async () => ({ success: false }),
-    cancelScheduledReconnection: () => {},
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   };
   const avrMgr = { ensureZoneInstances: async () => {}, entries: () => [] as any[] };
 
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrMgr as any,
-    async () => {},
-    async () => {}
-  );
+  const coordinator = new ConnectCoordinator(connMgr as any, avrMgr as any, async () => {});
 
   const res = await coordinator.connect(
     { avrs: [] },
@@ -45,20 +39,14 @@ it("connect creates physical connections and zone instances when missing", async
       storedConn = fakePhysicalConn;
       return fakePhysicalConn;
     },
-    attemptReconnection: async () => ({ success: false }),
-    cancelScheduledReconnection: () => {},
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   };
 
   const avrInstances = new Map<string, any>();
 
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrInstances,
-    async (_avrEntry: string, _eiscp: any, _ctx: string) => {},
-    async () => {}
-  );
+  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, async (_avrEntry: string, _eiscp: any, _ctx: string) => {});
 
   const config = { avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] } as any;
   const res = await coordinator.connect(
@@ -72,36 +60,25 @@ it("connect creates physical connections and zone instances when missing", async
   expect(res).toBe(true);
 });
 
-it("connect handles reconnection when physical connection exists but disconnected", async () => {
+it("connect reconnects an existing, disconnected AVR in the background and leaves its state query to that reconnect", async () => {
   const mod = await import("../src/connectCoordinator.js");
   const ConnectCoordinator = mod.default as any;
 
-  let attemptCalled = false;
   const fakePhysicalConn = { eiscp: { connected: false }, commandReceiver: {}, avrConfig: { model: "M", ip: "1.2.3.4", port: 60128 } };
+  const reconnectForRemote = vi.fn(() => new Promise<boolean>(() => {})); // the AVR does not answer yet
   const connMgr = {
     getPhysicalConnection: () => fakePhysicalConn,
     createAndConnect: async () => fakePhysicalConn,
     updateConnectionConfig: () => {},
-    attemptReconnection: async (_physicalAVR: string) => {
-      attemptCalled = true;
-      return { success: true };
-    },
-    cancelScheduledReconnection: () => {},
+    reconnectForRemote,
+    reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   } as any;
 
-  let queryAllCalled = false;
   const avrInstances = new Map<string, any>();
-
-  const coordinator = new ConnectCoordinator(
-    connMgr as any,
-    avrInstances,
-    async () => {},
-    async () => {
-      queryAllCalled = true;
-    }
-  );
+  const queryAvrState = vi.fn(async () => {});
+  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, queryAvrState);
 
   const config = { avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] } as any;
   const res = await coordinator.connect(
@@ -110,8 +87,8 @@ it("connect handles reconnection when physical connection exists but disconnecte
     async () => ({})
   );
 
-  expect(attemptCalled).toBe(true);
+  expect(reconnectForRemote).toHaveBeenCalledWith("M 1.2.3.4");
   expect(avrInstances.size).toBe(1);
-  expect(queryAllCalled).toBe(true);
+  expect(queryAvrState).not.toHaveBeenCalled();
   expect(res).toBe(true);
 });

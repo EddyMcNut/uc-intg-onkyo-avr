@@ -243,7 +243,7 @@ describe("Dirac send path (SelectEntityHandler with diracOptionToServiceKey)", (
 
     const mockEiscp = makeMockEiscp(true);
     const driver = { updateEntityAttributes: vi.fn() };
-    const connMgr = { getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
+    const connMgr = { ensureConnectedForCommand: async () => true, getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp }) };
     const avrMgr = { get: vi.fn().mockReturnValue({ config: { model: "M", ip: "1.2.3.4", port: 60128, zone: "main" } }) };
 
     const handler = new SelectEntityHandler(driver, connMgr, avrMgr, {

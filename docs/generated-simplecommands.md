@@ -2,7 +2,20 @@
 
 This integration creates a list of simple commands which are available for you in Web Configurator.
 
-These are the available `simple commands` in `v1.1.0` (634 commands):
+On top of the list below, the integration adds simple commands for the names it learned from your AVR:
+
+- **Input sources**: if you renamed the input `STRM BOX` to `AppleTV` on your AVR, you get `INPUT_APPLETV`. Network services that your AVR reports get one too.
+- **Listening modes**: after your AVR has used `Dolby Atmos` once, there is `LISTENING_MODE_DOLBY_ATMOS`. The AVR still decides if a listening mode fits what is playing.
+
+Good to know:
+
+- You find them in the Web Configurator with the other commands of the media player and the remote entity. If a new one is not shown yet, reboot the remote.
+- The commands in the list below never change. For example, `INPUT_TV` always selects the TV input. If you rename `STRM BOX` to `TV`, the command for that input becomes `INPUT_TV_11`, where `11` is the code your AVR uses for `STRM BOX`.
+- When you rename an input later, for example from `AppleTV` to `Shield`, you get `INPUT_SHIELD` and `INPUT_APPLETV` keeps working. When you then give the name `AppleTV` to another input, `INPUT_APPLETV` selects that input.
+
+## Available simple commands
+
+These are the available `simple commands` in `v1.2.0` (687 commands):
 
 - `ACCUEQ_OFF`
 - `ACCUEQ_ON_EX_FRONT_L_R`
@@ -45,8 +58,32 @@ These are the available `simple commands` in `v1.1.0` (634 commands):
 - `BLUETOOTH_TX_OFF`
 - `BLUETOOTH_TX_ON_MAIN_TX`
 - `BLUETOOTH_TX_ON_TX`
-- `CENTER_TEMP_LEVEL_12DB_0DB_12DB`
+- `CENTER_TEMP_LEVEL_0DB`
 - `CENTER_TEMP_LEVEL_DOWN`
+- `CENTER_TEMP_LEVEL_MINUS_10DB`
+- `CENTER_TEMP_LEVEL_MINUS_11DB`
+- `CENTER_TEMP_LEVEL_MINUS_12DB`
+- `CENTER_TEMP_LEVEL_MINUS_1DB`
+- `CENTER_TEMP_LEVEL_MINUS_2DB`
+- `CENTER_TEMP_LEVEL_MINUS_3DB`
+- `CENTER_TEMP_LEVEL_MINUS_4DB`
+- `CENTER_TEMP_LEVEL_MINUS_5DB`
+- `CENTER_TEMP_LEVEL_MINUS_6DB`
+- `CENTER_TEMP_LEVEL_MINUS_7DB`
+- `CENTER_TEMP_LEVEL_MINUS_8DB`
+- `CENTER_TEMP_LEVEL_MINUS_9DB`
+- `CENTER_TEMP_LEVEL_PLUS_10DB`
+- `CENTER_TEMP_LEVEL_PLUS_11DB`
+- `CENTER_TEMP_LEVEL_PLUS_12DB`
+- `CENTER_TEMP_LEVEL_PLUS_1DB`
+- `CENTER_TEMP_LEVEL_PLUS_2DB`
+- `CENTER_TEMP_LEVEL_PLUS_3DB`
+- `CENTER_TEMP_LEVEL_PLUS_4DB`
+- `CENTER_TEMP_LEVEL_PLUS_5DB`
+- `CENTER_TEMP_LEVEL_PLUS_6DB`
+- `CENTER_TEMP_LEVEL_PLUS_7DB`
+- `CENTER_TEMP_LEVEL_PLUS_8DB`
+- `CENTER_TEMP_LEVEL_PLUS_9DB`
 - `CENTER_TEMP_LEVEL_UP`
 - `CINEMA_FILTER_OFF`
 - `CINEMA_FILTER_ON`
@@ -477,7 +514,35 @@ These are the available `simple commands` in `v1.1.0` (634 commands):
 - `STEREO_ASSIGN_FRONT`
 - `STEREO_ASSIGN_SURROUND`
 - `STEREO_ASSIGN_UP`
+- `SUBWOOFER_TEMP_LEVEL_0DB`
 - `SUBWOOFER_TEMP_LEVEL_DOWN`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_10DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_11DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_12DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_13DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_14DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_15DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_1DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_2DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_3DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_4DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_5DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_6DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_7DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_8DB`
+- `SUBWOOFER_TEMP_LEVEL_MINUS_9DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_10DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_11DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_12DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_1DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_2DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_3DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_4DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_5DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_6DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_7DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_8DB`
+- `SUBWOOFER_TEMP_LEVEL_PLUS_9DB`
 - `SUBWOOFER_TEMP_LEVEL_UP`
 - `TONE_CENTER_BASS_DOWN`
 - `TONE_CENTER_BASS_UP`
@@ -631,6 +696,7 @@ These are the available `simple commands` in `v1.1.0` (634 commands):
 - `VIDEO_WIDE_MODE_FULL`
 - `VIDEO_WIDE_MODE_SMART_ZOOM`
 - `VIDEO_WIDE_MODE_UP`
+- `VIDEO_WIDE_MODE_WIDE_ZOOM`
 - `VIDEO_WIDE_MODE_ZOOM`
 - `VOCAL_0`
 - `VOCAL_1`

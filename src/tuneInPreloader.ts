@@ -2,20 +2,17 @@ import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
+import { NavigationStopped } from "./netMenuControl.js";
 import { delay, toHex } from "./utils.js";
 import { getTuneInMenuBrowseState } from "./tuneInMenuStore.js";
 
 const logSource = "tuneInPreloader:";
 
-type PhysicalAvrIdResolver = (entityId: string) => string;
-
 export class TuneInPreloader {
-  private readonly tuneInPreloadInFlight = new Set<string>();
   private tuneInListSequence = 0;
 
   constructor(
     private readonly eiscpInstance: EiscpDriver,
-    private readonly resolvePhysicalAvrId: PhysicalAvrIdResolver,
     private readonly avrContexts: AvrContextRegistry,
     private readonly mediaServices: MediaBrowserServices
   ) {}
@@ -26,10 +23,28 @@ export class TuneInPreloader {
     return toHex(sequence, 4);
   }
 
+  // Send one command and wait for the AVR.
+  private async send(command: string, waitMs: number): Promise<void> {
+    await this.eiscpInstance.raw(command);
+    await delay(waitMs);
+  }
+
   private async requestTuneInPresetXml(): Promise<void> {
     for (const layer of ["02", "01", "03"]) {
-      await this.eiscpInstance.raw(`NLAL${this.nextTuneInListSequence()}${layer}00000040`);
-      await delay(150);
+      await this.send(`NLAL${this.nextTuneInListSequence()}${layer}00000040`, 150);
+    }
+  }
+
+  // Presets beyond the pages above (more than 64): ask on from the first missing row.
+  private async requestMissingPresets(entityId: string, scanDelay: number): Promise<void> {
+    const context = this.avrContexts.forEntity(entityId);
+    if (!context) return;
+    const layer = toHex(context.tuneInMenu.nlsLayerNumber || 2, 2);
+    for (let previous = -1; ;) {
+      const row = context.tuneInPresets.nextMissingRow();
+      if (row === undefined || row === previous) return;
+      previous = row;
+      await this.send(`NLAL${this.nextTuneInListSequence()}${layer}${toHex(row, 4)}03E7`, scanDelay);
     }
   }
 
@@ -49,21 +64,21 @@ export class TuneInPreloader {
       previousCount = count;
 
       for (const layer of layers) {
-        await this.eiscpInstance.raw(`NLAL${this.nextTuneInListSequence()}${layer}${toHex(count, 4)}03E7`);
-        await delay(scanDelay);
+        await this.send(`NLAL${this.nextTuneInListSequence()}${layer}${toHex(count, 4)}03E7`, scanDelay);
         const updatedCount = this.mediaServices.getTuneInPresetCount(entityId);
         if (updatedCount > count) break;
       }
     }
   }
 
+  // Only while nothing else uses the AVR's NET menu; any action of the user stops it (see netMenuControl.ts).
   async preloadTuneInPresets(entityId: string): Promise<void> {
-    const physicalAvrId = this.resolvePhysicalAvrId(entityId);
-    if (this.tuneInPreloadInFlight.has(physicalAvrId) || this.mediaServices.hasTuneInPresets(entityId)) {
-      return;
-    }
+    const context = this.avrContexts.forEntity(entityId);
+    if (!context || this.mediaServices.hasTuneInPresets(entityId)) return;
+    await context.netMenu.runInBackground("TuneIn preset preload", () => context.tuneInPresets.whileCollecting(() => this.preload(entityId)));
+  }
 
-    this.tuneInPreloadInFlight.add(physicalAvrId);
+  private async preload(entityId: string): Promise<void> {
     const menuDelay = this.eiscpInstance.eiscpConfig?.netMenuDelay ?? 2500;
     const myPresetsPosition = String(this.eiscpInstance.eiscpConfig?.tuneinPresetPosition ?? 1).padStart(5, "0");
     const scanDelay = Math.max(200, Math.min(menuDelay || 0, 1000));
@@ -74,20 +89,18 @@ export class TuneInPreloader {
       this.mediaServices.setTuneInBrowseContext(entityId, "My Presets");
       const legacy = this.eiscpInstance.eiscpConfig?.networkNavigationMode === "legacy";
       if (!legacy) {
-        await this.eiscpInstance.raw("NTCTOP");
-        await delay(menuDelay);
-        await this.eiscpInstance.raw("NTCSELECT");
-        await delay(menuDelay * 3);
+        await this.send("NTCTOP", menuDelay);
+        await this.send("NTCSELECT", menuDelay * 3);
       } else {
         // Legacy receivers need time to finish entering the NET/TuneIn menu
         // after source selection. The modern TOP/SELECT sequence used to
         // provide this delay implicitly.
         await delay(Math.max(scanDelay, menuDelay * 3));
       }
-      await this.eiscpInstance.raw(`NLSI${myPresetsPosition}`);
-      await delay(legacy ? Math.max(scanDelay, menuDelay * 3) : scanDelay);
+      await this.send(`NLSI${myPresetsPosition}`, legacy ? Math.max(scanDelay, menuDelay * 3) : scanDelay);
       if (legacy) await this.requestLegacyTuneInPresetXml(entityId, scanDelay);
       else await this.requestTuneInPresetXml();
+      await this.requestMissingPresets(entityId, scanDelay);
       await delay(scanDelay);
 
       const lastCount = this.mediaServices.getTuneInPresetCount(entityId);
@@ -95,18 +108,8 @@ export class TuneInPreloader {
         log.info("%s [%s] harvested %d TuneIn preset(s) from NLAL", logSource, entityId, lastCount);
       }
     } catch (err) {
+      if (err instanceof NavigationStopped) throw err;
       log.warn("%s [%s] failed to preload TuneIn My Presets: %s", logSource, entityId, err);
-    } finally {
-      this.tuneInPreloadInFlight.delete(physicalAvrId);
     }
-  }
-
-  // Aborts an in-flight preload for this AVR. Returns true if a preload was actually running (and has been flagged to stop), false if nothing was in flight.
-  abortPreload(entityId: string): boolean {
-    const physicalAvrId = this.resolvePhysicalAvrId(entityId);
-    if (this.tuneInPreloadInFlight.has(physicalAvrId)) {
-      return true;
-    }
-    return false;
   }
 }

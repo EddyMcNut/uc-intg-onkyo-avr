@@ -5,7 +5,6 @@ import { EventEmitter } from "node:events";
 import * as uc from "@unfoldedcircle/integration-api";
 
 vi.mock("../src/utils.js", () => ({
-  ensureEiscpConnected: vi.fn().mockResolvedValue(true),
   delay: vi.fn().mockResolvedValue(undefined),
   toHex: (n: number, w: number) => n.toString(16).toUpperCase().padStart(w, "0")
 }));
@@ -19,6 +18,7 @@ function makeMockEiscp(connected = true) {
   eiscp.connect = vi.fn().mockResolvedValue({ model: "TX-RZ50", host: "192.168.1.100", port: 60128 });
   eiscp.waitForConnect = vi.fn().mockResolvedValue(undefined);
   eiscp.command = vi.fn().mockResolvedValue(undefined);
+  eiscp.learnedSimpleCommand = vi.fn().mockResolvedValue(false);
   eiscp.raw = vi.fn().mockResolvedValue(undefined);
   eiscp.rawIfAvailable = vi.fn().mockResolvedValue(true);
   eiscp.rawLatest = vi.fn().mockResolvedValue(undefined);
@@ -34,7 +34,8 @@ function makeHandler(overrides: any = {}) {
   const driver = { updateEntityAttributes: vi.fn() };
   const mockEiscp = makeMockEiscp();
   const connMgr = {
-    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: undefined })
+    getPhysicalConnection: vi.fn().mockReturnValue({ eiscp: mockEiscp, commandReceiver: undefined }),
+    ensureConnectedForCommand: vi.fn().mockResolvedValue(true)
   };
   const instance: { config: AvrConfig } = {
     config: {
@@ -88,8 +89,7 @@ describe("remoteEntityCommandHandler", () => {
 
   it("returns Timeout when AVR cannot be connected", async () => {
     const mock = makeHandler();
-    const { ensureEiscpConnected } = await import("../src/utils.js");
-    (ensureEiscpConnected as any).mockResolvedValueOnce(false);
+    mock.connMgr.ensureConnectedForCommand.mockResolvedValueOnce(false);
     const handler = await createHandler(mock);
 
     const entity = remoteEntity();
@@ -248,6 +248,15 @@ describe("remoteEntityCommandHandler", () => {
 
     expect(result).toBe(uc.StatusCodes.Ok);
     expect(mock.mockEiscp.command).toHaveBeenCalledWith("dimmer-level bright");
+  });
+
+  it("executes simple commands learned from the AVR", async () => {
+    const mock = makeHandler();
+    mock.mockEiscp.learnedSimpleCommand.mockResolvedValue(true);
+    const handler = await createHandler(mock);
+
+    expect(await handler.handle(remoteEntity(), uc.RemoteCommands.SendCmd, { command: "INPUT_STRM_BOX" })).toBe(uc.StatusCodes.Ok);
+    expect(mock.mockEiscp.learnedSimpleCommand).toHaveBeenCalledWith("INPUT_STRM_BOX", "main");
   });
 
   it("executes vocal up/down as stateful absolute levels", async () => {

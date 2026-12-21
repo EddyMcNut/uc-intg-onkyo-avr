@@ -43,9 +43,9 @@ export const REMOTE_ONLY_COMMANDS = ["VOCAL_UP", "VOCAL_DOWN"] as const;
 
 // Remote entity — optional (createRemoteEntity config). Exposes the UC-named navigation, volume and playback commands
 // plus the generated simple commands, mapped to physical buttons and UI pages.
-export function createRemoteEntity(avrEntry: string, displayBaseName: string, cmdHandler?: CmdHandlerFn, reportedInputNames?: string[]): uc.Remote {
+export function createRemoteEntity(avrEntry: string, displayBaseName: string, cmdHandler?: CmdHandlerFn, reportedInputNames?: string[], learnedCommands: string[] = [], toggleItem = false): uc.Remote {
   const reportedInputCommands = reportedInputNames?.map((name) => `${REPORTED_INPUT_COMMAND_PREFIX}${encodeURIComponent(name)}`) ?? [];
-  const simpleCommands = [...new Set([...Object.keys(UC_REMOTE_COMMANDS), ...REMOTE_ONLY_COMMANDS, ...ALL_SIMPLE_COMMANDS, ...reportedInputCommands])];
+  const simpleCommands = [...new Set([...Object.keys(UC_REMOTE_COMMANDS), ...REMOTE_ONLY_COMMANDS, ...ALL_SIMPLE_COMMANDS, ...learnedCommands, ...reportedInputCommands])];
   const remoteEntity = new uc.Remote(
     `${avrEntry}${REMOTE_SUFFIX}`,
     { en: `${displayBaseName} Remote` },
@@ -56,7 +56,7 @@ export function createRemoteEntity(avrEntry: string, displayBaseName: string, cm
       },
       simpleCommands,
       buttonMapping: buildRemoteButtonMapping(),
-      uiPages: buildRemoteUiPages(reportedInputNames),
+      uiPages: buildRemoteUiPages(reportedInputNames, toggleItem),
       cmdHandler
     }
   );
@@ -85,11 +85,17 @@ function buildRemoteButtonMapping(): uc.DeviceButtonMapping[] {
   ];
 }
 
-function buildRemoteUiPages(reportedInputNames?: string[]): uc.UiPage[] {
+// A switch that shows and changes the remote entity's own power state. No icon: the Remote shows it next
+// to the switch, where it looks like a second power button. The library has no type for toggle items yet.
+function createPowerSwitch(): uc.UiItem {
+  return { type: "toggle", text: "Power", toggle: {}, location: new uc.Location(0, 0), size: new uc.Size(4, 1) } as unknown as uc.UiItem;
+}
+
+function buildRemoteUiPages(reportedInputNames: string[] | undefined, toggleItem: boolean): uc.UiPage[] {
   const pages: uc.UiPage[] = [];
 
   const avrPage1 = new uc.UiPage("avr_commands1", "AVR commands (1)", new uc.Size(GRID_WIDTH, 8));
-  avrPage1.add(uc.createUiIcon("uc:power-on", 0, 0, REMOTE_TOGGLE_COMMAND));
+  avrPage1.add(toggleItem ? createPowerSwitch() : uc.createUiIcon("uc:power-on", 0, 0, REMOTE_TOGGLE_COMMAND));
   avrPage1.add(uc.createUiText("SLEEP", 6, 0, uc.createRemoteSendCmd("SLEEP_UP"), new uc.Size(1, 1)));
 
   avrPage1.add(uc.createUiText("Settings:", 0, 1, undefined, new uc.Size(2, 1)));

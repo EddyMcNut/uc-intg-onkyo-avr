@@ -1,7 +1,7 @@
 import type { MediaBrowserServices } from "./mediaBrowserServices.js";
 import * as uc from "@unfoldedcircle/integration-api";
 import { EiscpDriver } from "./eiscp.js";
-import { ICommandReceiver, AvrStateApi } from "./types.js";
+import { AvrStateApi } from "./types.js";
 import log from "./loggers.js";
 import { delay } from "./utils.js";
 import {
@@ -35,6 +35,7 @@ import {
   type BrowseServiceId
 } from "./browseServiceContract.js";
 import type { NetworkNavigationMode } from "./configConstants.js";
+import type { NetMenuControl } from "./netMenuControl.js";
 
 const logSource = "playMediaCommandHandler:";
 // Modern (XML/NSV) navigation: opens TuneIn directly. The menu-browse services have theirs in menuBrowseServices.ts.
@@ -96,7 +97,6 @@ export class PlayMediaCommandHandler {
   constructor(
     private readonly eiscp: EiscpDriver,
     private readonly avrStateApi: AvrStateApi,
-    private readonly commandReceiver: ICommandReceiver | undefined,
     private readonly avrContexts: AvrContextRegistry,
     private readonly mediaServices: MediaBrowserServices
   ) {}
@@ -163,11 +163,18 @@ export class PlayMediaCommandHandler {
       await this.eiscp.command(setZonePrefix(getBrowseServiceSelectSourceCommand(serviceId)));
     }
     if (options?.delayAfterSelect) {
-      await delay(netMenuDelay);
+      await this.avrContexts.forEntity(entityId)?.netMenu.wait(netMenuDelay);
     }
   }
 
+  // Stopped by a later choice of the user: nothing went wrong, so that is Ok.
   async handle(context: PlayMediaCommandContext): Promise<uc.StatusCodes> {
+    const netMenu = this.avrContexts.forEntity(context.entityId)?.netMenu;
+    if (!netMenu) return uc.StatusCodes.NotFound;
+    return (await netMenu.navigate("media selection", (interrupted) => this.perform(context, netMenu, interrupted))) ?? uc.StatusCodes.Ok;
+  }
+
+  private async perform(context: PlayMediaCommandContext, netMenu: NetMenuControl, interrupted: boolean): Promise<uc.StatusCodes> {
     const { entityId, mediaId, mediaType, setZonePrefix } = context;
     const netMenuDelay = context.netMenuDelay ?? DEFAULT_QUEUE_THRESHOLD;
     const modern = context.networkNavigationMode !== "legacy";
@@ -235,12 +242,14 @@ export class PlayMediaCommandHandler {
         presetMap
       );
       if (!modern) this.tuneInPresetsOf(entityId)?.setFrozen(true);
-      const wasPreloading = this.commandReceiver?.abortTuneInPreload?.(entityId) ?? false;
-      // Only force select if preload was interrupted; wasPreloading || undefined ensures false becomes undefined
-      // so default logic (based on current state) applies when preload was not running
-      await this.selectBrowseService(entityId, TUNEIN_SERVICE_ID, setZonePrefix, netMenuDelay, { force: wasPreloading || undefined });
-
-      await this.eiscp.command(setZonePrefix(`tunein-preset ${preset.presetIndex}`));
+      const play = async () => {
+        // After stopping another sequence the menu can be anywhere, also in another service: select TuneIn again.
+        // Otherwise (undefined) only when it is not active.
+        await this.selectBrowseService(entityId, TUNEIN_SERVICE_ID, setZonePrefix, netMenuDelay, { force: interrupted || undefined });
+        await this.eiscp.command(setZonePrefix(`tunein-preset ${preset.presetIndex}`));
+      };
+      const presets = this.tuneInPresetsOf(entityId);
+      await (presets ? presets.whileCollecting(play) : play());
       return uc.StatusCodes.Ok;
     }
 
@@ -250,7 +259,7 @@ export class PlayMediaCommandHandler {
       // Only the modern direct-service path needs these additional steps.
       if (modern) {
         await this.eiscp.raw("NTCTOP");
-        await delay(netMenuDelay);
+        await netMenu.wait(netMenuDelay);
         // NTCTOP reports the NET list. Wait for fresh TuneIn metadata after
         // SELECT instead of harvesting with that intermediate count/layer.
         resetTuneInMenuBrowseState(entityId, this.avrContexts);
