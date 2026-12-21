@@ -78,7 +78,9 @@ export class CommandReceiver {
     driverVersion: string = "unknown",
     onAvrInfo?: (entityId: string) => void,
     // The AVR reported a listening mode name that was not known yet.
-    private readonly onListeningModeLearned?: (entityId: string) => void
+    private readonly onListeningModeLearned?: (entityId: string) => void,
+    // A sound setting on "auto" was found on the AVR and stored as discovered: its entity is to be created.
+    private readonly onSoundSettingDiscovered?: (entityId: string, command: string) => void
   ) {
     this.driver = driver;
     this.config = config;
@@ -526,20 +528,21 @@ export class CommandReceiver {
     // The parser passes on the AVR's "N/A" as "undefined".
     const reported = String(avrUpdates.argument) === "undefined" ? "not available" : avrUpdates.argument;
     log.info("%s [%s] %s set to: %s", logSource, entityId, avrUpdates.command, reported);
+    // First, so that an entity created for this report also gets its value.
+    this.storeSoundSettingDiscovery(avrUpdates, entityId);
     const lateNightOptions = avrUpdates.command === LATE_NIGHT_COMMAND ? this.avrContexts.forEntity(entityId)?.lateNightOptions : undefined;
     const update = soundSettingUpdate(avrUpdates.command, avrUpdates.argument, lateNightOptions);
     if (update) this.driver.updateEntityAttributes(`${entityId}${update.suffix}`, update.attributes);
-    this.storeSoundSettingDiscovery(avrUpdates, entityId);
   }
 
-  // Stored once: from then on the option is no longer "auto" (see soundSettingDiscoveryPatch). The running entities
-  // stay as they are, "auto" and "discovered-yes" create the same entity.
+  // Stored once: from then on the option is no longer "auto" (see soundSettingDiscoveryPatch).
   private storeSoundSettingDiscovery(avrUpdates: AvrUpdateEvent, entityId: string): void {
     const avr = this.configStore.get().avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === entityId);
     const patch = soundSettingDiscoveryPatch(avr, avrUpdates.command, avrUpdates.argument);
     if (!avr || !patch) return;
     if (this.configStore.patchAvr(avr.ip, avr.zone, patch)) {
       log.info("%s [%s] %s found on the AVR, stored as discovered", logSource, entityId, avrUpdates.command);
+      this.onSoundSettingDiscovered?.(entityId, avrUpdates.command);
     } else {
       log.warn("%s [%s] Could not store %s as discovered in the config", logSource, entityId, avrUpdates.command);
     }

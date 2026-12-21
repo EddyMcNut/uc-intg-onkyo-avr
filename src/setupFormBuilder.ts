@@ -30,7 +30,7 @@ const AUTO_DETECT_ITEMS: OptionItem[] = [
 ];
 
 function autoDetectDescription(setting: string): string {
-  return `Auto asks the AVR during setup whether it has ${setting}, and creates the entity only if it has. The AVR must be on; if it cannot be asked, Auto creates the entity and asks again at the next configuration. Choose Yes or No to decide yourself.`;
+  return `Auto asks the AVR whether it has ${setting}, and creates the entity only if it has. During setup the AVR must be on; until the AVR reported the setting, no entity is created. Choose Yes or No to decide yourself.`;
 }
 
 const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: OptionItem[]; description?: string }> = {

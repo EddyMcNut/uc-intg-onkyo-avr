@@ -15,9 +15,9 @@ You use this integration at your own risk.
 
 _If your AVR has been disconnected from power, it could be that you first have to switch on your AVR manually one time before network commands work again (depends on the model), waking up after STANDBY then works again._
 
-- Your AVR(s) needs a fixed IP address.
-- Your AVR(s) needs to be connected to the same network as you UC Remote (if AVR IP is 192.168.1.x then UC Remote IP must also start with 192.168.1).
-- Your AVR(s) needs to be ON or STANDBY.
+- Your AVR(s) need a fixed IP address.
+- Your AVR(s) need to be connected to the same network as you UC Remote (if AVR IP is 192.168.1.x then UC Remote IP must also start with 192.168.1).
+- Your AVR(s) need to be ON during setup or reconfiguration so this integration can probe the AVR(s) and determine some settings.
 - A wired network connection is preferred but several users report it's working fine while AVR is connected over WiFi.
 - Your AVR is configured to allow/enable control over IP/Network:
   - Network/Bluetooth > Network Standby: On

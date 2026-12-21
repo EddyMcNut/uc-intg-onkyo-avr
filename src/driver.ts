@@ -22,7 +22,7 @@ import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import SubscriptionHandler from "./subscriptionHandler.js";
 import { ChangedOnlyIntegrationAPI } from "./changedOnlyIntegrationApi.js";
 import { NumberEntityHandler } from "./numberEntities.js";
-import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SoundSwitchHandler, soundSelectSpec, soundSettingCommands } from "./soundSettings.js";
+import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SOUND_SETTINGS, SoundSwitchHandler, soundSelectSpec, soundSettingCommands } from "./soundSettings.js";
 import { supportsToggleItem } from "./remoteFirmware.js";
 import ConnectCoordinator from "./connectCoordinator.js";
 import { AvrInstance, type AvrStateApi } from "./types.js";
@@ -366,6 +366,16 @@ export default class Driver {
     }
   }
 
+  // A sound setting on "auto" that the AVR reported is stored as discovered: create its entity now. The config is
+  // reloaded first, as a later registration of all entities (registerAvailableEntities) drops an entity its config no
+  // longer creates.
+  private handleSoundSettingDiscovered(entityId: string, command: string): void {
+    this.config = this.configStore.load();
+    const avrConfig = this.config.avrs?.find((avr) => buildEntityId(avr.model, avr.ip, avr.zone) === entityId);
+    const setting = SOUND_SETTINGS.find((s) => s.command === command);
+    if (avrConfig && setting) this.entityRegistrationCoordinator.registerSoundEntity(avrConfig, setting);
+  }
+
   // Grey out (or restore) every entity of an AVR's configured zones when its TCP connection drops (or comes back).
   private handleAvrAvailability(physicalAVR: string, available: boolean): void {
     const zoneEntityIds = (this.config.avrs ?? [])
@@ -512,7 +522,8 @@ export default class Driver {
           this.configStore,
           this.driverVersion,
           this.handleAvrInfo.bind(this),
-          this.handleListeningModeLearned.bind(this)
+          this.handleListeningModeLearned.bind(this),
+          this.handleSoundSettingDiscovered.bind(this)
         );
       },
       (avrSpecificConfig, eiscp, commandReceiver) =>

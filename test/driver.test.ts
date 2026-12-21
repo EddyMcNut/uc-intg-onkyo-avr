@@ -712,6 +712,25 @@ describe("OnkyoDriver", () => {
     });
   });
 
+  describe("handleSoundSettingDiscovered", () => {
+    it("reloads the config and creates the entity of the setting the AVR reported", async () => {
+      const avr = { model: "TX-RZ50", ip: "1.2.3.4", zone: "main", createSensors: false };
+      mockConfigStore.load.mockReturnValue({ avrs: [avr], logLevel: "info" });
+      const driver = await createDriver();
+      mockEntityRegistrar.createSoundSwitchEntity.mockClear();
+      mockEntityRegistrar.createSoundSelectEntity.mockClear();
+      mockConfigStore.load.mockReturnValue({ avrs: [{ ...avr, createMusicOptimizerSwitchEntity: "discovered-yes" }], logLevel: "info" });
+
+      driver.handleSoundSettingDiscovered("TX-RZ50_1.2.3.4_main", "music-optimizer");
+
+      // From the reloaded config: a later registration of all entities keeps the new entity.
+      expect(driver.config.avrs[0].createMusicOptimizerSwitchEntity).toBe("discovered-yes");
+      expect(mockEntityRegistrar.createSoundSwitchEntity).toHaveBeenCalledTimes(1);
+      expect(mockEntityRegistrar.createSoundSwitchEntity.mock.calls[0]).toEqual([expect.objectContaining({ command: "music-optimizer" }), "TX-RZ50_1.2.3.4_main", expect.any(Function)]);
+      expect(mockEntityRegistrar.createSoundSelectEntity).not.toHaveBeenCalled();
+    });
+  });
+
   describe("handleAvrInfo with an auto volume scale", () => {
     const autoConfig = {
       avrs: [{ model: "TX-RZ50", ip: "1.2.3.4", zone: "main", volumeScale: "auto", createSensors: false, listeningModeOptions: null, inputSelectorOptions: null }],

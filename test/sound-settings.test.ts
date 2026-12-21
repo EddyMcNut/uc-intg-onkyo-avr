@@ -112,8 +112,12 @@ describe("sound selects", () => {
 
 describe("AVR reports", () => {
   // From the message as the AVR sends it to the entity attributes.
-  async function report(message: string, configStore = testConfigStore) {
-    const driver = { updateEntityAttributes: vi.fn() };
+  async function report(
+    message: string,
+    configStore = testConfigStore,
+    onDiscovered?: (entityId: string, command: string) => void,
+    driver: { updateEntityAttributes: ReturnType<typeof vi.fn> } = { updateEntityAttributes: vi.fn() }
+  ) {
     const state = { isEntityOn: () => true, getSource: () => "unknown", getSubSource: () => "unknown", getAudioFormat: () => "unknown" };
     const receiver = new CommandReceiver(
       driver as never,
@@ -122,7 +126,11 @@ describe("AVR reports", () => {
       state as never,
       testAvrContexts,
       testMediaBrowser(state as never),
-      configStore
+      configStore,
+      undefined,
+      undefined,
+      undefined,
+      onDiscovered
     );
     const parsed = new IscpCommandParser(() => ZONE, state, {} as never, testAvrContexts).parse(message.slice(0, 3), message.slice(3))!;
     await (receiver as any).eventHandlers[parsed.command]({ ...parsed, iscpCommand: message }, ZONE, "main");
@@ -170,6 +178,19 @@ describe("AVR reports", () => {
 
       expect(store.get().avrs![0]).toMatchObject({ [option]: "discovered-yes" });
       expect(store.patchAvr).toHaveBeenCalledOnce();
+    });
+
+    it("asks for the entity to be created before its value is sent, so the new entity gets that value", async () => {
+      const store = stored({ createLateNightSelectEntity: "auto" });
+      const order: string[] = [];
+      const onDiscovered = vi.fn(() => order.push("entity created"));
+      const driver = { updateEntityAttributes: vi.fn(() => order.push("value sent")) };
+
+      const updates = await report("LTN03", store, onDiscovered, driver);
+
+      expect(onDiscovered).toHaveBeenCalledExactlyOnceWith(ZONE, "late-night");
+      expect(updates).toEqual([[`${ZONE}_late_night`, { current_option: "Auto" }]]);
+      expect(order).toEqual(["entity created", "value sent"]);
     });
 
     it("also for a config written before the option existed", async () => {
@@ -274,6 +295,17 @@ describe("availability", () => {
 
 describe("which entities exist and which settings are asked", () => {
   function registered(overrides: Record<string, unknown>) {
+    const { ids, coordinator } = coordinatorRecording();
+    const off = { createSensors: false, createRemoteEntity: false, createTunerPresets: "none", createDiracSelectEntity: false, createBluetoothTxSelectEntity: false, createNumberEntities: false };
+    coordinator.register(
+      [{ ...config, ...off, ...overrides } as never],
+      () => ZONE,
+      () => vi.fn()
+    );
+    return ids.filter((id) => id !== "existing");
+  }
+
+  function coordinatorRecording() {
     const ids: string[] = [];
     const none = { handle: vi.fn() } as never;
     const single = () => ({ id: "existing" });
@@ -301,20 +333,26 @@ describe("which entities exist and which settings are asked", () => {
       logDisabled: vi.fn(),
       updateEntityAttributes: vi.fn()
     });
-    const off = { createSensors: false, createRemoteEntity: false, createTunerPresets: "none", createDiracSelectEntity: false, createBluetoothTxSelectEntity: false, createNumberEntities: false };
-    coordinator.register(
-      [{ ...config, ...off, ...overrides } as never],
-      () => ZONE,
-      () => vi.fn()
-    );
-    return ids.filter((id) => id !== "existing");
+    return { ids, coordinator };
   }
   const switches = SOUND_SWITCHES.map((s) => `${ZONE}${s.suffix}`);
   const selects = SOUND_SELECTS.map((s) => `${ZONE}${s.suffix}`);
+  const options = [...SOUND_SWITCHES, ...SOUND_SELECTS].map((s) => s.entityOption);
+  const all = (value: unknown) => Object.fromEntries(options.map((option) => [option, value]));
 
-  it("all by default", () => {
-    expect(registered({})).toEqual([...switches, ...selects]);
-    expect(soundSettingCommands({ zone: "main" })).toHaveLength(7);
+  it("none by default, but all are asked: Auto creates an entity only once the AVR reported the setting", () => {
+    expect(registered({})).toEqual([]);
+    expect(soundSettingCommands({ zone: "main" })).toEqual([...SOUND_SWITCHES, ...SOUND_SELECTS].map((s) => s.command));
+  });
+
+  it.each(["yes", "discovered-yes", true])("all for '%s'", (value) => {
+    expect(registered(all(value))).toEqual([...switches, ...selects]);
+    expect(soundSettingCommands({ zone: "main", ...all(value) })).toHaveLength(7);
+  });
+
+  it.each(["no", "discovered-no", false])("none, and none asked, for '%s'", (value) => {
+    expect(registered(all(value))).toEqual([]);
+    expect(soundSettingCommands({ zone: "main", ...all(value) })).toEqual([]);
   });
 
   it.each([
@@ -325,21 +363,29 @@ describe("which entities exist and which settings are asked", () => {
     ["createDolbyVolumeSelectEntity", "_dolby_volume", "dolby-volume"],
     ["createDynamicVolumeSelectEntity", "_dynamic_volume", "audyssey-dynamic-volume"],
     ["createLateNightSelectEntity", "_late_night", "late-night"]
-  ])("%s switches off only its own entity", (option, suffix, command) => {
-    expect(registered({ [option]: false })).toEqual([...switches, ...selects].filter((id) => id !== `${ZONE}${suffix}`));
-    expect(soundSettingCommands({ zone: "main", [option]: false })).toEqual([...SOUND_SWITCHES, ...SOUND_SELECTS].map((s) => s.command).filter((c) => c !== command));
+  ])("%s decides only about its own entity", (option, suffix, command) => {
+    expect(registered({ ...all("yes"), [option]: "no" })).toEqual([...switches, ...selects].filter((id) => id !== `${ZONE}${suffix}`));
+    expect(soundSettingCommands({ zone: "main", ...all("yes"), [option]: "no" })).toEqual([...SOUND_SWITCHES, ...SOUND_SELECTS].map((s) => s.command).filter((c) => c !== command));
+    expect(registered({ [option]: "discovered-yes" })).toEqual([`${ZONE}${suffix}`]);
   });
 
-  it.each(["no", "discovered-no"])("a switch option '%s' switches off its entity", (value) => {
-    expect(registered({ createDynamicEqSwitchEntity: value })).toEqual([...switches, ...selects].filter((id) => id !== `${ZONE}_dynamic_eq_switch`));
-  });
+  it.each([
+    ["discovered-yes", [`${ZONE}_late_night`]],
+    ["auto", []],
+    ["discovered-no", []]
+  ])("one entity is created while running only when the config creates it ('%s')", (value, expected) => {
+    const { ids, coordinator } = coordinatorRecording();
 
-  it.each(["auto", "yes", "discovered-yes"])("a switch option '%s' keeps its entity", (value) => {
-    expect(registered({ createDynamicEqSwitchEntity: value })).toEqual([...switches, ...selects]);
+    coordinator.registerSoundEntity(
+      { ...config, createLateNightSelectEntity: value } as never,
+      SOUND_SELECTS.find((s) => s.command === "late-night")!
+    );
+
+    expect(ids).toEqual(expected);
   });
 
   it("only for the main zone", () => {
-    expect(registered({ zone: "zone2" })).toEqual([]);
+    expect(registered({ zone: "zone2", ...all("yes") })).toEqual([]);
     expect(soundSettingCommands({ zone: "zone2" })).toEqual([]);
   });
 });

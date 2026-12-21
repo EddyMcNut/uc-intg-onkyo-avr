@@ -9,7 +9,7 @@
 import * as uc from "@unfoldedcircle/integration-api";
 import { Select, SelectAttributes, SelectStates, SwitchAttributes, SwitchCommands, SwitchFeatures, SwitchStates } from "@unfoldedcircle/integration-api";
 import { AudioFormatType, classifyAudioFormat } from "./audioFormatClassifier.js";
-import { buildPhysicalAvrId, isEntityOptionOff, parseAutoDetectSetting, type AvrConfig } from "./configConstants.js";
+import { autoDetectCreatesEntity, autoDetectIsAsked, buildPhysicalAvrId, parseAutoDetectSetting, type AvrConfig } from "./configConstants.js";
 import type { SelectEntitySpec } from "./selectEntityHandler.js";
 import { SELECT_SUFFIXES, SWITCH_SUFFIX } from "./sensorSuffixes.js";
 import type { EiscpInstance, IAvrInstanceLookup, IPhysicalConnectionLookup } from "./types.js";
@@ -89,13 +89,15 @@ export const SOUND_SELECTS: readonly SoundSelect[] = [
 
 export const SOUND_SETTINGS: readonly SoundSetting[] = [...SOUND_SWITCHES, ...SOUND_SELECTS];
 
-// The commands to ask the AVR for, given the entities this zone has.
+// The commands to ask the AVR for: the settings with an entity, and those still on "auto", whose answer can create it
+// (see soundSettingDiscoveryPatch).
 export function soundSettingCommands(config: Pick<AvrConfig, "zone" | SoundEntityOption>): string[] {
-  return SOUND_SETTINGS.filter((setting) => hasSoundEntity(setting, config)).map((setting) => setting.command);
+  if (config.zone !== "main") return [];
+  return SOUND_SETTINGS.filter((setting) => autoDetectIsAsked(config[setting.entityOption])).map((setting) => setting.command);
 }
 
 export function hasSoundEntity(setting: SoundSetting, config: Pick<AvrConfig, "zone" | SoundEntityOption>): boolean {
-  return config.zone === "main" && !isEntityOptionOff(config[setting.entityOption]);
+  return config.zone === "main" && autoDetectCreatesEntity(config[setting.entityOption]);
 }
 
 export function createSoundSwitchEntity(setting: SoundSetting, avrEntry: string, displayBaseName: string, cmdHandler: uc.CommandHandler): uc.Switch {
@@ -161,8 +163,8 @@ export function soundSettingUpdate(command: string, argument: unknown, currentOp
 }
 
 // The config change that records a sound setting as found on the AVR: when its option is still "auto" and the AVR
-// reported one of the setting's values ("N/A" does not count, see soundSettingUpdate). Only "yes" is decided while running:
-// "no" would need a query that stays unanswered, and storing it would take away an entity that may be in use.
+// reported one of the setting's values ("N/A" does not count, see soundSettingUpdate). The entity is then created. Only
+// "yes" is decided while running: "no" would need a query that stays unanswered.
 export function soundSettingDiscoveryPatch(avr: AvrConfig | undefined, command: string, argument: unknown): Partial<AvrConfig> | undefined {
   const setting = SOUND_SETTINGS.find((s) => s.command === command);
   if (!avr || !setting || parseAutoDetectSetting(avr[setting.entityOption]) !== "auto") return undefined;

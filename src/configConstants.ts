@@ -241,10 +241,17 @@ function autoDetectOption(key: string): EntityOptionSpec<AutoDetectSetting> {
   };
 }
 
-// Whether a stored entity option turns its entity off: a boolean option set to false, or an auto-detect option set to
-// (or discovered as) no. An "auto" that could not be resolved keeps the entity.
-export function isEntityOptionOff(value: unknown): boolean {
-  return value === false || value === "no" || value === "discovered-no";
+// Whether an auto-detect option creates its entity: only for a "yes", chosen or discovered. An "auto" creates none
+// yet, so no entity appears for a setting the AVR then turns out not to have.
+export function autoDetectCreatesEntity(raw: unknown): boolean {
+  const value = parseAutoDetectSetting(raw);
+  return value === "yes" || value === "discovered-yes";
+}
+
+// Whether the AVR is asked for an auto-detect setting: unless it is "no", so that an "auto" can still be found.
+export function autoDetectIsAsked(raw: unknown): boolean {
+  const value = parseAutoDetectSetting(raw);
+  return value !== "no" && value !== "discovered-no";
 }
 
 const TUNER_PRESET_MODE_SPELLINGS = ["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"];

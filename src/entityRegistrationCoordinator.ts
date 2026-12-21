@@ -6,7 +6,7 @@ import { SelectEntityHandler } from "./selectEntityHandler.js";
 import { remoteEntityCommandHandler } from "./remoteEntityCommandHandler.js";
 import { isTunerPresetModeEnabled } from "./configConstants.js";
 import type { NumberEntityHandler } from "./numberEntities.js";
-import { SOUND_SELECTS, SOUND_SWITCHES, hasSoundEntity, type SoundSwitchHandler } from "./soundSettings.js";
+import { SOUND_SETTINGS, hasSoundEntity, type SoundSelect, type SoundSetting, type SoundSwitchHandler } from "./soundSettings.js";
 
 export interface EntityRegistration {
   enabled: (config: AvrConfig) => boolean;
@@ -54,6 +54,22 @@ export class EntityRegistrationCoordinator {
       }
     }
     return registered;
+  }
+
+  // Registers the entity of one sound setting, when the config creates it: for a setting the AVR reported while running.
+  registerSoundEntity(config: AvrConfig, setting: SoundSetting): void {
+    if (!hasSoundEntity(setting, config)) return;
+    const entityId = buildEntityId(config.model, config.ip, config.zone);
+    this.dependencies.registerEntity(this.createSoundEntity(setting, entityId), entityId);
+  }
+
+  private createSoundEntity(setting: SoundSetting, entityId: string): uc.Entity {
+    const d = this.dependencies;
+    if ("options" in setting) {
+      const handler = d.soundSelectHandlers.get(setting.suffix)!;
+      return d.entityRegistrar.createSoundSelectEntity(setting as SoundSelect, entityId, handler.handle.bind(handler));
+    }
+    return d.entityRegistrar.createSoundSwitchEntity(setting, entityId, d.soundSwitchHandler.handle.bind(d.soundSwitchHandler));
   }
 
   registerMediaPlayer(config: AvrConfig, createRawSend: (config: AvrConfig) => (command: string) => Promise<void>): void {
@@ -109,16 +125,9 @@ export class EntityRegistrationCoordinator {
         enabled: (c) => c.createNumberEntities !== false && c.zone === "main",
         create: () => d.entityRegistrar.createNumberEntities(entityId, d.numberHandler.handle.bind(d.numberHandler))
       },
-      ...SOUND_SWITCHES.map((setting): EntityRegistration => ({
+      ...SOUND_SETTINGS.map((setting): EntityRegistration => ({
         enabled: (c) => hasSoundEntity(setting, c),
-        create: () => d.entityRegistrar.createSoundSwitchEntity(setting, entityId, d.soundSwitchHandler.handle.bind(d.soundSwitchHandler))
-      })),
-      ...SOUND_SELECTS.map((setting): EntityRegistration => ({
-        enabled: (c) => hasSoundEntity(setting, c),
-        create: () => {
-          const handler = d.soundSelectHandlers.get(setting.suffix)!;
-          return d.entityRegistrar.createSoundSelectEntity(setting, entityId, handler.handle.bind(handler));
-        }
+        create: () => this.createSoundEntity(setting, entityId)
       }))
     ];
   }
