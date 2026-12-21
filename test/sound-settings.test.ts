@@ -1,6 +1,6 @@
 import { testMediaBrowser } from "./helpers/mediaBrowserServices.js";
 import { testAvrContexts } from "./helpers/contexts.js";
-import { testConfigStore } from "./helpers/configStore.js";
+import { memoryConfigStore, testConfigStore } from "./helpers/configStore.js";
 import { describe, expect, it, vi } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
 import {
@@ -112,7 +112,7 @@ describe("sound selects", () => {
 
 describe("AVR reports", () => {
   // From the message as the AVR sends it to the entity attributes.
-  async function report(message: string) {
+  async function report(message: string, configStore = testConfigStore) {
     const driver = { updateEntityAttributes: vi.fn() };
     const state = { isEntityOn: () => true, getSource: () => "unknown", getSubSource: () => "unknown", getAudioFormat: () => "unknown" };
     const receiver = new CommandReceiver(
@@ -122,7 +122,7 @@ describe("AVR reports", () => {
       state as never,
       testAvrContexts,
       testMediaBrowser(state as never),
-      testConfigStore
+      configStore
     );
     const parsed = new IscpCommandParser(() => ZONE, state, {} as never, testAvrContexts).parse(message.slice(0, 3), message.slice(3))!;
     await (receiver as any).eventHandlers[parsed.command]({ ...parsed, iscpCommand: message }, ZONE, "main");
@@ -149,6 +149,52 @@ describe("AVR reports", () => {
   it("a value that is not a setting changes nothing", async () => {
     expect(await report("MOTUP")).toEqual([]);
     expect(await report("DVLUP")).toEqual([]);
+  });
+
+  describe("a reported value marks a sound setting option on Auto as discovered", () => {
+    const stored = (options: Record<string, unknown>) => memoryConfigStore({ avrs: [{ ...config, port: 60128, ...options } as never] });
+
+    it.each([
+      ["MOT01", "createMusicOptimizerSwitchEntity"],
+      ["RAS00", "createCinemaFilterSwitchEntity"],
+      ["ADQ01", "createDynamicEqSwitchEntity"],
+      ["LDM00", "createLoudnessManagementSwitchEntity"],
+      ["DVL01", "createDolbyVolumeSelectEntity"],
+      ["ADV00", "createDynamicVolumeSelectEntity"],
+      ["LTN03", "createLateNightSelectEntity"]
+    ])("%s stores %s once", async (message, option) => {
+      const store = stored({ [option]: "auto" });
+
+      await report(message, store);
+      await report(message, store);
+
+      expect(store.get().avrs![0]).toMatchObject({ [option]: "discovered-yes" });
+      expect(store.patchAvr).toHaveBeenCalledOnce();
+    });
+
+    it("also for a config written before the option existed", async () => {
+      const store = stored({});
+
+      await report("MOT01", store);
+
+      expect(store.get().avrs![0]).toMatchObject({ createMusicOptimizerSwitchEntity: "discovered-yes" });
+    });
+
+    it.each(["yes", "no", "discovered-no"])("keeps the option '%s'", async (value) => {
+      const store = stored({ createMusicOptimizerSwitchEntity: value });
+
+      await report("MOT01", store);
+
+      expect(store.patchAvr).not.toHaveBeenCalled();
+    });
+
+    it.each(["MOTN/A", "MOTUP", "DVLN/A", "LTNN/A", "ADVUP"])("%s tells nothing", async (message) => {
+      const store = stored({ createMusicOptimizerSwitchEntity: "auto", createDolbyVolumeSelectEntity: "auto", createDynamicVolumeSelectEntity: "auto", createLateNightSelectEntity: "auto" });
+
+      await report(message, store);
+
+      expect(store.patchAvr).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -282,6 +328,14 @@ describe("which entities exist and which settings are asked", () => {
   ])("%s switches off only its own entity", (option, suffix, command) => {
     expect(registered({ [option]: false })).toEqual([...switches, ...selects].filter((id) => id !== `${ZONE}${suffix}`));
     expect(soundSettingCommands({ zone: "main", [option]: false })).toEqual([...SOUND_SWITCHES, ...SOUND_SELECTS].map((s) => s.command).filter((c) => c !== command));
+  });
+
+  it.each(["no", "discovered-no"])("a switch option '%s' switches off its entity", (value) => {
+    expect(registered({ createDynamicEqSwitchEntity: value })).toEqual([...switches, ...selects].filter((id) => id !== `${ZONE}_dynamic_eq_switch`));
+  });
+
+  it.each(["auto", "yes", "discovered-yes"])("a switch option '%s' keeps its entity", (value) => {
+    expect(registered({ createDynamicEqSwitchEntity: value })).toEqual([...switches, ...selects]);
   });
 
   it("only for the main zone", () => {

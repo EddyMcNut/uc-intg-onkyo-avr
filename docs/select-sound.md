@@ -24,11 +24,11 @@ Dolby Atmos is in the last row: it can be carried by Dolby Digital Plus or by Do
 
 An option you saved in an activity keeps working, whatever is playing.
 
-Which settings work depends on your AVR model. The select shows a new option once the AVR confirmed it. If it stays empty, your AVR does not support the setting, or not for what is playing now.
+Which settings work depends on your AVR model. During setup, the integration asks the AVR which of these settings it has and creates only those select entities, just like the [sound setting switches](./switch.md#not-every-avr-has-all-settings). The select shows a new option once the AVR confirmed it. If it stays empty, the AVR cannot use the setting for what is playing now.
 
 Instead of the selects, you can also use the [simple commands](generated-simplecommands.md) that start with `DOLBY_VOLUME_`, `AUDYSSEY_DYNAMIC_VOLUME_` and `LATE_NIGHT_`.
 
-If not needed, you can disable each select entity separately during (re)configuration of the integration: on the last page of the manual configuration, choose _No_ (default: _Yes_) for:
+On the last page of the manual configuration, choose for each select entity _✨ Auto_ (default), _Yes_ or _No_; the choices are explained at the [sound setting switches](./switch.md#choose-which-switch-entities-are-created):
 
 - _Create Dolby Volume select entity?_
 - _Create Audyssey Dynamic Volume select entity?_

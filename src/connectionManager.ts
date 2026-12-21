@@ -6,7 +6,7 @@ import { ReconnectionManager } from "./reconnectionManager.js";
 import { AvrConfig, IntegrationConfig, DEFAULT_QUEUE_THRESHOLD } from "./configConstants.js";
 import EiscpDriver from "./eiscp.js";
 import { PhysicalConnection, CreateCommandReceiverFn, QueryAllZonesStateFn, EiscpDriverFactory, type AvrStateApi } from "./types.js";
-import { COMMAND_CONNECT_DEADLINE, CONNECTION_TIMEOUT } from "./constants.js";
+import { COMMAND_CONNECT_DEADLINE, CONNECTION_TIMEOUT, REMOTE_CONNECT_FAST_RETRY_WINDOW } from "./constants.js";
 import type { AvrContextRegistry } from "./avrContext.js";
 
 const logSource = "connectionManager:";
@@ -193,6 +193,15 @@ export default class ConnectionManager {
       if (!this.reconnectionManager.hasScheduledReconnection(physicalAVR)) this.scheduleReconnect(physicalAVR, connection, connection.avrConfig ?? avrConfig);
     }
     return success;
+  }
+
+  // ensureConnected for the Remote connecting or waking up: an activity command usually follows within seconds, so
+  // failed attempts follow each other quickly for REMOTE_CONNECT_FAST_RETRY_WINDOW instead of waiting out each
+  // attempt's timeout.
+  async reconnectForRemote(physicalAVR: string): Promise<boolean> {
+    if (this.physicalConnections.get(physicalAVR)?.eiscp.connected) return true;
+    this.reconnectionManager.hurry(physicalAVR, REMOTE_CONNECT_FAST_RETRY_WINDOW);
+    return this.ensureConnected(physicalAVR, "Remote connect");
   }
 
   // ensureConnected for a command: attempts follow each other quickly, and the answer comes within

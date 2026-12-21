@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import path from "path";
 
 it("connect returns false when no avrs configured", async () => {
@@ -60,32 +60,25 @@ it("connect creates physical connections and zone instances when missing", async
   expect(res).toBe(true);
 });
 
-it("connect handles reconnection when physical connection exists but disconnected", async () => {
+it("connect reconnects an existing, disconnected AVR in the background and leaves its state query to that reconnect", async () => {
   const mod = await import("../src/connectCoordinator.js");
   const ConnectCoordinator = mod.default as any;
 
-  let attemptCalled = false;
   const fakePhysicalConn = { eiscp: { connected: false }, commandReceiver: {}, avrConfig: { model: "M", ip: "1.2.3.4", port: 60128 } };
+  const reconnectForRemote = vi.fn(() => new Promise<boolean>(() => {})); // the AVR does not answer yet
   const connMgr = {
     getPhysicalConnection: () => fakePhysicalConn,
     createAndConnect: async () => fakePhysicalConn,
     updateConnectionConfig: () => {},
-    ensureConnected: async () => {
-      attemptCalled = true;
-      return true;
-    },
-    stateQueried: async () => {
-      queryAllCalled = true;
-    },
+    reconnectForRemote,
     reconnectCancellationCheck: () => () => false,
     cancelAllScheduledReconnections: () => {},
     disconnectAll: () => {}
   } as any;
 
-  let queryAllCalled = false;
   const avrInstances = new Map<string, any>();
-
-  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, async () => {});
+  const queryAvrState = vi.fn(async () => {});
+  const coordinator = new ConnectCoordinator(connMgr as any, avrInstances, queryAvrState);
 
   const config = { avrs: [{ model: "M", ip: "1.2.3.4", port: 60128, zone: "main" }] } as any;
   const res = await coordinator.connect(
@@ -94,8 +87,8 @@ it("connect handles reconnection when physical connection exists but disconnecte
     async () => ({})
   );
 
-  expect(attemptCalled).toBe(true);
+  expect(reconnectForRemote).toHaveBeenCalledWith("M 1.2.3.4");
   expect(avrInstances.size).toBe(1);
-  expect(queryAllCalled).toBe(true);
+  expect(queryAvrState).not.toHaveBeenCalled();
   expect(res).toBe(true);
 });

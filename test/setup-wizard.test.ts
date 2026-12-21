@@ -7,7 +7,7 @@ import { memoryConfigStore } from "./helpers/configStore.js";
 import type { AvrConfig, IntegrationConfig } from "../src/configConstants.js";
 import type { AvrInput } from "../src/inputSourceStore.js";
 
-type Discovery = { inputs: AvrInput[]; available: boolean; model?: string; ip?: string; port?: number };
+type Discovery = { inputs: AvrInput[]; available: boolean; soundSettings?: Record<string, boolean>; model?: string; ip?: string; port?: number };
 
 function createSetup(initial: IntegrationConfig = {}, discovery: Discovery = { inputs: [], available: false }) {
   const configStore = memoryConfigStore(initial);
@@ -151,6 +151,45 @@ describe("setup wizard: reconfigure", () => {
 
     expect(action).toBeInstanceOf(uc.SetupComplete);
     expect(configStore.get().avrs![0]).toMatchObject({ volumeScale: 100, volumeScaleDiscovered: false });
+  });
+
+  it("fills in the sound setting options still on Auto with what the AVR answered, and keeps the others", async () => {
+    const existing = { ...AVR, createMusicOptimizerSwitchEntity: "no", createCinemaFilterSwitchEntity: "discovered-yes" } as AvrConfig;
+    // Loudness Management answered N/A: not in the result.
+    const soundSettings = { "music-optimizer": true, "cinema-filter": false, "audyssey-dynamic-eq": false, "dolby-volume": true, "audyssey-dynamic-volume": false };
+    const { setup, configStore } = createSetup({ avrs: [existing] }, { inputs: [], available: false, soundSettings });
+    const page1 = await setup.handle(reconfigure({ choice: "configure" }));
+    const page3 = await setup.handle(answer(await setup.handle(answer(page1))));
+
+    const shown = Object.fromEntries(
+      ((page3 as uc.RequestUserInput).settings as Array<{ id: string; field: { dropdown?: { value: string } } }>).map((setting) => [setting.id, setting.field.dropdown?.value])
+    );
+    expect(shown).toMatchObject({
+      createMusicOptimizerSwitchEntity: "no",
+      createCinemaFilterSwitchEntity: "discovered-yes",
+      createDynamicEqSwitchEntity: "discovered-no",
+      createLoudnessManagementSwitchEntity: "auto",
+      createDolbyVolumeSelectEntity: "discovered-yes",
+      createDynamicVolumeSelectEntity: "discovered-no",
+      createLateNightSelectEntity: "auto"
+    });
+
+    expect(await setup.handle(answer(page3))).toBeInstanceOf(uc.SetupComplete);
+    expect(configStore.get().avrs![0]).toMatchObject({
+      createMusicOptimizerSwitchEntity: "no",
+      createCinemaFilterSwitchEntity: "discovered-yes",
+      createDynamicEqSwitchEntity: "discovered-no",
+      createLoudnessManagementSwitchEntity: "auto"
+    });
+  });
+
+  it("marks a sound setting option the user picked as the user's choice, not discovered", async () => {
+    const { setup, configStore } = createSetup({ avrs: [{ ...AVR, createDynamicEqSwitchEntity: "discovered-no" } as AvrConfig] });
+    const page1 = await setup.handle(reconfigure({ choice: "configure" }));
+    const page3 = await setup.handle(answer(await setup.handle(answer(page1))));
+
+    expect(await setup.handle(answer(page3, { createDynamicEqSwitchEntity: "yes" }))).toBeInstanceOf(uc.SetupComplete);
+    expect(configStore.get().avrs![0]).toMatchObject({ createDynamicEqSwitchEntity: "yes" });
   });
 
   it("configures the input sources the AVR reports, and marks them as discovered", async () => {

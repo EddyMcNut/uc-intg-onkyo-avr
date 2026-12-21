@@ -10,7 +10,11 @@ import { ConfigPersistenceManager } from "../src/configPersistenceManager.js";
 
 const AVR = { model: "TX-RZ50", ip: "192.168.2.103", port: 60128, zone: "main" as const };
 // A value per option that differs from its default, in the form a setup form sends it.
-const nonDefault = (key: (typeof ENTITY_OPTION_KEYS)[number]) => (typeof ENTITY_OPTIONS[key].default === "boolean" ? String(!ENTITY_OPTIONS[key].default) : "none");
+const nonDefault = (key: (typeof ENTITY_OPTION_KEYS)[number]) => {
+  const defaultValue = ENTITY_OPTIONS[key].default;
+  if (typeof defaultValue === "boolean") return String(!defaultValue);
+  return defaultValue === "auto" ? "no" : "none";
+};
 const nonDefaultParsed = (key: (typeof ENTITY_OPTION_KEYS)[number]) => ENTITY_OPTIONS[key].parse(nonDefault(key));
 
 function fakeStore() {
@@ -60,5 +64,26 @@ describe.each(ENTITY_OPTION_KEYS)("entity option %s", (key) => {
     expect(restored.errors).toEqual([]);
     expect(restored.normalized?.avrs?.[0][key]).toBe(nonDefaultParsed(key));
     expect(validateAvrPayload({ ...AVR, [key]: 42 }).errors).toEqual([ENTITY_OPTIONS[key].error]);
+  });
+});
+
+describe("auto-detect entity options", () => {
+  const autoDetectKeys = ENTITY_OPTION_KEYS.filter((key) => ENTITY_OPTIONS[key].default === "auto");
+
+  it("are the seven sound setting options", () => {
+    expect(autoDetectKeys).toHaveLength(7);
+  });
+
+  it.each(["auto", "yes", "no", "discovered-yes", "discovered-no"])("keep '%s' through a restart (normalized load) and a backup restore", (value) => {
+    const avr = { ...AVR, ...Object.fromEntries(autoDetectKeys.map((key) => [key, value])) } as AvrConfig;
+
+    const loaded = normalizeAvrConfig(avr);
+    const restored = validateConfigPayload({ config: { avrs: [avr] } });
+
+    expect(restored.errors).toEqual([]);
+    for (const key of autoDetectKeys) {
+      expect(loaded[key]).toBe(value);
+      expect(restored.normalized?.avrs?.[0][key]).toBe(value);
+    }
   });
 });

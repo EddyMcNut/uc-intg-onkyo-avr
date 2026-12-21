@@ -22,7 +22,12 @@ export const AV_INFO_REQUERY_MAX = 3;
 export const REPLY_TIMEOUT = 5000;
 // How long a command may wait for the connection to the AVR (ms), and the pause between connect attempts in that time.
 export const COMMAND_CONNECT_DEADLINE = 8000;
-export const COMMAND_CONNECT_RETRY_PAUSE = 500;
+// The pause is kept short because a connect takes ~10 ms once the network is up, so the pause is most of the delay
+// before the AVR is back; it only applies within such a short window, so the extra attempts stay bounded.
+export const COMMAND_CONNECT_RETRY_PAUSE = 250;
+// How long after the Remote connected or woke up failed connect attempts follow each other quickly (ms), every
+// COMMAND_CONNECT_RETRY_PAUSE. The Remote's Wi-Fi is often not back yet then, and the connect fails at once.
+export const REMOTE_CONNECT_FAST_RETRY_WINDOW = 8000;
 // How long one album art request to the AVR's web server may take (ms), body included. Updates of the same AVR wait for
 // the running one, so a request that hangs would otherwise block all artwork.
 export const ALBUM_ART_TIMEOUT = 5000;

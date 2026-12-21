@@ -26,7 +26,7 @@ import {
   resolveListeningModes
 } from "./listeningModePreferences.js";
 import { displayInputSourceOption } from "./inputSourcePresentation.js";
-import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SOUND_SWITCHES, lateNightOptionsFor, optionLabels, soundSettingUpdate } from "./soundSettings.js";
+import { LATE_NIGHT_COMMAND, SOUND_SELECTS, SOUND_SWITCHES, lateNightOptionsFor, optionLabels, soundSettingUpdate, soundSettingDiscoveryPatch } from "./soundSettings.js";
 import { BLUETOOTH_TX_COMMAND, BLUETOOTH_TX_OPTIONS, type BluetoothTxSetting } from "./bluetoothTransmitter.js";
 
 const logSource = "commandReceiver:";
@@ -74,7 +74,7 @@ export class CommandReceiver {
     avrStateApi: AvrStateApi,
     private readonly avrContexts: AvrContextRegistry,
     mediaBrowser: MediaBrowser,
-    private readonly configStore: Pick<ConfigStore, "get" | "save">,
+    private readonly configStore: Pick<ConfigStore, "get" | "save" | "patchAvr">,
     driverVersion: string = "unknown",
     onAvrInfo?: (entityId: string) => void,
     // The AVR reported a listening mode name that was not known yet.
@@ -529,6 +529,20 @@ export class CommandReceiver {
     const lateNightOptions = avrUpdates.command === LATE_NIGHT_COMMAND ? this.avrContexts.forEntity(entityId)?.lateNightOptions : undefined;
     const update = soundSettingUpdate(avrUpdates.command, avrUpdates.argument, lateNightOptions);
     if (update) this.driver.updateEntityAttributes(`${entityId}${update.suffix}`, update.attributes);
+    this.storeSoundSettingDiscovery(avrUpdates, entityId);
+  }
+
+  // Stored once: from then on the option is no longer "auto" (see soundSettingDiscoveryPatch). The running entities
+  // stay as they are, "auto" and "discovered-yes" create the same entity.
+  private storeSoundSettingDiscovery(avrUpdates: AvrUpdateEvent, entityId: string): void {
+    const avr = this.configStore.get().avrs?.find((a) => buildEntityId(a.model, a.ip, a.zone) === entityId);
+    const patch = soundSettingDiscoveryPatch(avr, avrUpdates.command, avrUpdates.argument);
+    if (!avr || !patch) return;
+    if (this.configStore.patchAvr(avr.ip, avr.zone, patch)) {
+      log.info("%s [%s] %s found on the AVR, stored as discovered", logSource, entityId, avrUpdates.command);
+    } else {
+      log.warn("%s [%s] Could not store %s as discovered in the config", logSource, entityId, avrUpdates.command);
+    }
   }
 
   // Offer the Late Night options of the format that plays. Other options name the AVR's setting differently, and the AVR

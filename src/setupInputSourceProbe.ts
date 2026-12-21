@@ -4,14 +4,23 @@ import { buildEntityId } from "./configConstants.js";
 import { collectAvrInputSources } from "./inputSourceResolver.js";
 import type { AvrInput } from "./inputSourceStore.js";
 import { AvrContextRegistry } from "./avrContext.js";
+import { SOUND_SETTINGS } from "./soundSettings.js";
 import log from "./loggers.js";
 
 // `avrContexts` is the probe's own registry: what the probe learns must not end up in the running driver's state.
 export type SetupEiscpDriverFactory = (config: { host?: string; port?: number; model?: string }, avrContexts: AvrContextRegistry) => EiscpDriver;
 
+// How long an answer to a query may take. Answers usually come within ~0.1 s, but while the AVR was busy, right after
+// connecting, the TX-RZ50 took up to ~4 s. For a command it does not have, an AVR sends no answer at all.
+const ANSWER_TIMEOUT_MS = 5000;
+
+type ProbeDriver = Pick<EiscpDriver, "command" | "on" | "off">;
+
 export interface InputSourceProbeResult {
   inputs: AvrInput[];
   available: boolean;
+  // Per sound setting command: whether the AVR has that setting. Only the settings the probe could tell.
+  soundSettings?: Record<string, boolean>;
   model?: string;
   ip?: string;
   port?: number;
@@ -57,7 +66,11 @@ export class SetupInputSourceProbe {
         info?.selectors ?? [],
         (info?.netServices ?? []).filter((service) => service.enabled).map((service) => ({ id: service.id, name: service.name }))
       );
-      return { inputs, available: inputs.length > 0, model: resolvedModel, ip: resolvedIp, port: resolvedPort };
+      const soundSettings = await detectSoundSettings(probe).catch((err: unknown) => {
+        log.debug("setupInputSourceProbe: sound setting detection failed: %o", err);
+        return undefined;
+      });
+      return { inputs, available: inputs.length > 0, ...(soundSettings ? { soundSettings } : {}), model: resolvedModel, ip: resolvedIp, port: resolvedPort };
     } catch (err) {
       log.debug("setupInputSourceProbe: AVR input discovery failed: %o", err);
       return { inputs: [], available: false, model: resolvedModel, ip: resolvedIp, port: resolvedPort };
@@ -65,4 +78,46 @@ export class SetupInputSourceProbe {
       probe.disconnect();
     }
   }
+}
+
+// Which sound settings (switches and selects) the AVR has: an answer means it has the setting, no answer means it does not. "N/A"
+// tells nothing: the AVR also answers that for a setting it has but cannot use now (Pure Direct, a multichannel
+// signal, ...). Only asked while the AVR is on: in standby an unanswered query would not mean anything.
+async function detectSoundSettings(probe: ProbeDriver): Promise<Record<string, boolean> | undefined> {
+  const power = await ask(probe, ["system-power"]);
+  if (power.get("system-power") !== "on") return undefined;
+  const commands = SOUND_SETTINGS.map((setting) => setting.command);
+  const answers = await ask(probe, commands);
+  const found: Record<string, boolean> = {};
+  for (const command of commands) {
+    if (!answers.has(command)) found[command] = false;
+    // The parser passes on the AVR's "N/A" as undefined.
+    else if (answers.get(command) !== undefined) found[command] = true;
+  }
+  return found;
+}
+
+// Queries each command once and returns the first answer to each, once all are answered or the time is up.
+async function ask(probe: ProbeDriver, commands: string[]): Promise<Map<string, unknown>> {
+  const answers = new Map<string, unknown>();
+  let listener: (data: { command?: string; argument?: unknown }) => void = () => {};
+  const done = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ANSWER_TIMEOUT_MS);
+    listener = (data) => {
+      if (!data.command || !commands.includes(data.command) || answers.has(data.command)) return;
+      answers.set(data.command, data.argument);
+      if (answers.size === commands.length) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+  });
+  probe.on("data", listener);
+  try {
+    for (const command of commands) await probe.command({ zone: "main", command, args: "query" });
+    await done;
+  } finally {
+    probe.off("data", listener);
+  }
+  return answers;
 }

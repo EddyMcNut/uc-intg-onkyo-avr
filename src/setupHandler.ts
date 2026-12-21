@@ -2,7 +2,7 @@
 "use strict";
 import * as uc from "@unfoldedcircle/integration-api";
 import { type ConfigStore } from "./configManager.js";
-import { parseBoolean, ENTITY_OPTION_KEYS, pickEntityOptions, LogLevel } from "./configConstants.js";
+import { parseBoolean, parseAutoDetectSetting, ENTITY_OPTION_KEYS, pickEntityOptions, LogLevel } from "./configConstants.js";
 import log from "./loggers.js";
 import { ManualConfigParser, entityOptionsOf, type ManualConfigInput } from "./manualConfigParser.js";
 import { SetupFormBuilder } from "./setupFormBuilder.js";
@@ -12,6 +12,8 @@ import type { AvrInput } from "./inputSourceStore.js";
 import { DISCOVERED_INPUT_SOURCE, DISCOVER_INPUT_SOURCE } from "./inputSourcePreferences.js";
 import { ZONE_ID_BY_ZONE } from "./zoneMappings.js";
 import { IDLE_SETUP_PAGE, type SetupFlowPage } from "./setupFlowState.js";
+import { SOUND_SETTINGS } from "./soundSettings.js";
+import type { InputSourceProbeResult } from "./setupInputSourceProbe.js";
 
 const logSource = "setupHandler:";
 
@@ -24,7 +26,7 @@ type SetupHost = {
   onConfigCleared: () => Promise<void>;
   log: typeof log;
   configStore: SetupConfigStore;
-  queryInputSources?: (config: { model: string; ip: string; port: number }) => Promise<{ inputs: AvrInput[]; available: boolean; model?: string; ip?: string; port?: number }>;
+  queryInputSources?: (config: { model: string; ip: string; port: number }) => Promise<InputSourceProbeResult>;
 };
 
 export default class SetupHandler {
@@ -165,6 +167,7 @@ export default class SetupHandler {
           this.pendingManualConfig = { ...this.pendingManualConfig, model: discovery.model, ipAddress: discovery.ip, port: discovery.port ?? 60128 };
         }
         this.pendingManualConfig = this.applyInputSourceDiscovery(this.pendingManualConfig, discovery.inputs, discovery.available);
+        this.pendingManualConfig = applySoundSettingDiscovery(this.pendingManualConfig, discovery.soundSettings);
         const refreshed = this.configParser.parse(this.pendingManualConfig, this.configStore.get().logLevel ?? "warn");
         this.setupPage = { kind: "manual", page: 2 };
         return this.formBuilder.buildManualConfigPage2(refreshed);
@@ -424,6 +427,7 @@ export default class SetupHandler {
         })
       : { inputs: [], available: false };
     this.pendingManualConfig = this.applyInputSourceDiscovery(this.pendingManualConfig, discovery.inputs, discovery.available);
+    this.pendingManualConfig = applySoundSettingDiscovery(this.pendingManualConfig, discovery.soundSettings);
     const parsed = this.configParser.parse(this.pendingManualConfig, this.configStore.get().logLevel ?? "warn");
     this.inputSourcePageCount = this.formBuilder.getInputSourcePageCount(parsed);
     this.listeningModePageCount = this.formBuilder.getListeningModePageCount();
@@ -545,4 +549,17 @@ export default class SetupHandler {
 
     return new uc.SetupComplete();
   }
+}
+
+// Fills in the sound setting options still on "auto" with what the AVR answered. A choice of the user, and an answer
+// stored earlier, stay as they are.
+export function applySoundSettingDiscovery(config: ManualConfigInput, found: Record<string, boolean> | undefined): ManualConfigInput {
+  if (!found) return config;
+  const updated = { ...config };
+  for (const setting of SOUND_SETTINGS) {
+    const hasSetting = found[setting.command];
+    if (hasSetting === undefined || parseAutoDetectSetting(updated[setting.entityOption]) !== "auto") continue;
+    updated[setting.entityOption] = hasSetting ? "discovered-yes" : "discovered-no";
+  }
+  return updated;
 }

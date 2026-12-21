@@ -216,6 +216,37 @@ function booleanOption(key: string, defaultValue: boolean): EntityOptionSpec<boo
   };
 }
 
+// An entity option the setup can fill in from what the AVR answers (see setupInputSourceProbe.ts). It stays "auto"
+// until the AVR could be asked; the answer is then stored as "discovered-yes" or "discovered-no", which a reconfigure
+// keeps and shows as found by the AVR. "yes" and "no" are the user's own choice and are never replaced.
+export const AUTO_DETECT_SETTINGS = ["auto", "yes", "no", "discovered-yes", "discovered-no"] as const;
+export type AutoDetectSetting = (typeof AUTO_DETECT_SETTINGS)[number];
+
+export function parseAutoDetectSetting(raw: unknown): AutoDetectSetting {
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if ((AUTO_DETECT_SETTINGS as readonly string[]).includes(value)) return value as AutoDetectSetting;
+  if (value === "true") return "yes";
+  if (value === "false") return "no";
+  return "auto";
+}
+
+function autoDetectOption(key: string): EntityOptionSpec<AutoDetectSetting> {
+  return {
+    default: "auto",
+    parse: parseAutoDetectSetting,
+    accepts: (raw) => typeof raw === "boolean" || [...AUTO_DETECT_SETTINGS, "true", "false"].includes(String(raw).trim().toLowerCase()),
+    error: `${key} must be "auto", "yes", "no", "discovered-yes" or "discovered-no"`
+  };
+}
+
+// Whether a stored entity option turns its entity off: a boolean option set to false, or an auto-detect option set to
+// (or discovered as) no. An "auto" that could not be resolved keeps the entity.
+export function isEntityOptionOff(value: unknown): boolean {
+  return value === false || value === "no" || value === "discovered-no";
+}
+
 const TUNER_PRESET_MODE_SPELLINGS = ["true", "false", "yes", "no", "alphabetical", "preset-order", "preset_order", "presetorder", "none"];
 
 function tunerPresetOption(defaultValue: TunerPresetMode): EntityOptionSpec<TunerPresetMode> {
@@ -235,13 +266,13 @@ export const ENTITY_OPTIONS = {
   createDiracSelectEntity: booleanOption("createDiracSelectEntity", true),
   createBluetoothTxSelectEntity: booleanOption("createBluetoothTxSelectEntity", true),
   createNumberEntities: booleanOption("createNumberEntities", true),
-  createMusicOptimizerSwitchEntity: booleanOption("createMusicOptimizerSwitchEntity", true),
-  createCinemaFilterSwitchEntity: booleanOption("createCinemaFilterSwitchEntity", true),
-  createDynamicEqSwitchEntity: booleanOption("createDynamicEqSwitchEntity", true),
-  createLoudnessManagementSwitchEntity: booleanOption("createLoudnessManagementSwitchEntity", true),
-  createDolbyVolumeSelectEntity: booleanOption("createDolbyVolumeSelectEntity", true),
-  createDynamicVolumeSelectEntity: booleanOption("createDynamicVolumeSelectEntity", true),
-  createLateNightSelectEntity: booleanOption("createLateNightSelectEntity", true)
+  createMusicOptimizerSwitchEntity: autoDetectOption("createMusicOptimizerSwitchEntity"),
+  createCinemaFilterSwitchEntity: autoDetectOption("createCinemaFilterSwitchEntity"),
+  createDynamicEqSwitchEntity: autoDetectOption("createDynamicEqSwitchEntity"),
+  createLoudnessManagementSwitchEntity: autoDetectOption("createLoudnessManagementSwitchEntity"),
+  createDolbyVolumeSelectEntity: autoDetectOption("createDolbyVolumeSelectEntity"),
+  createDynamicVolumeSelectEntity: autoDetectOption("createDynamicVolumeSelectEntity"),
+  createLateNightSelectEntity: autoDetectOption("createLateNightSelectEntity")
 };
 
 export type EntityOptionKey = keyof typeof ENTITY_OPTIONS;

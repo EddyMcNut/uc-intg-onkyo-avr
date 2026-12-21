@@ -110,11 +110,12 @@ export default class ConnectCoordinator {
         this.connectionManager.updateConnectionConfig(physicalAVR, avrConfig, configuredZones, avrSpecificConfig);
 
         if (!physicalConnection.eiscp.connected) {
-          log.info("%s [%s] TCP connection lost, reconnecting to AVR...", logSource, physicalAVR);
-          if (await this.connectionManager.ensureConnected(physicalAVR, "Remote connect")) {
-            await this.connectionManager.stateQueried(physicalAVR);
-            alreadyQueriedAvrs.add(physicalAVR);
-          }
+          // Not awaited: the Remote counts this integration as not ready until the connect is over, and its activity
+          // readiness check stops the activity. Right after a wake the Remote's own network often needs a few seconds;
+          // commands sent meanwhile wait for this reconnect. ensureConnected queries the state once the AVR is back.
+          log.info("%s [%s] TCP connection lost, reconnecting to AVR in the background...", logSource, physicalAVR);
+          alreadyQueriedAvrs.add(physicalAVR);
+          void this.connectionManager.reconnectForRemote(physicalAVR).catch((err) => log.warn("%s [%s] Reconnecting after the Remote connected failed: %s", logSource, physicalAVR, err));
         }
       }
     }

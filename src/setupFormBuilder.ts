@@ -17,7 +17,23 @@ type FormSetting = { id: string; [key: string]: object | string };
 
 // The setup form's texts of each entity option (see ENTITY_OPTIONS in configConstants.ts). A Record over every option
 // key, so a new option does not compile without its field.
-const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: { id: string; label: string }[]; description?: string }> = {
+type OptionItem = { id: string; label: string; onlyWhenSelected?: boolean };
+
+// The choices of an option the setup can fill in from the AVR's answers (see AutoDetectSetting). A discovered choice
+// is only listed while it is the current value: it shows what the AVR answered, it is not a choice for the user.
+const AUTO_DETECT_ITEMS: OptionItem[] = [
+  { id: "auto", label: "✨ Auto (default)" },
+  { id: "yes", label: "Yes" },
+  { id: "discovered-yes", label: "✅ Yes (AVR discovered)", onlyWhenSelected: true },
+  { id: "no", label: "No" },
+  { id: "discovered-no", label: "🚫 No (AVR discovered)", onlyWhenSelected: true }
+];
+
+function autoDetectDescription(setting: string): string {
+  return `Auto asks the AVR during setup whether it has ${setting}, and creates the entity only if it has. The AVR must be on; if it cannot be asked, Auto creates the entity and asks again at the next configuration. Choose Yes or No to decide yourself.`;
+}
+
+const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: OptionItem[]; description?: string }> = {
   createRemoteEntity: {
     label: "Create remote entity?",
     items: [
@@ -71,68 +87,49 @@ const ENTITY_OPTION_FIELDS: Record<EntityOptionKey, { label: string; items: { id
   },
   createMusicOptimizerSwitchEntity: {
     label: "Create Music Optimizer switch entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a switch entity to turn Music Optimizer on or off. Only works if your AVR model has Music Optimizer."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a switch entity to turn Music Optimizer on or off. ${autoDetectDescription("Music Optimizer")}`
   },
   createCinemaFilterSwitchEntity: {
     label: "Create Cinema Filter switch entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a switch entity to turn Cinema Filter on or off. Only works if your AVR model has Cinema Filter."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a switch entity to turn Cinema Filter on or off. ${autoDetectDescription("Cinema Filter")}`
   },
   createDynamicEqSwitchEntity: {
     label: "Create Audyssey Dynamic EQ switch entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a switch entity to turn Audyssey Dynamic EQ on or off. Only works if your AVR model has Audyssey Dynamic EQ."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a switch entity to turn Audyssey Dynamic EQ on or off. ${autoDetectDescription("Audyssey Dynamic EQ")}`
   },
   createLoudnessManagementSwitchEntity: {
     label: "Create Loudness Management switch entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a switch entity to turn Loudness Management on or off. Only works if your AVR model has Loudness Management."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a switch entity to turn Loudness Management on or off. ${autoDetectDescription("Loudness Management")}`
   },
   createDolbyVolumeSelectEntity: {
     label: "Create Dolby Volume select entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a select entity with the options Off, Low / On, Mid and High. Only works if your AVR model has Dolby Volume."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a select entity with the options Off, Low / On, Mid and High. ${autoDetectDescription("Dolby Volume")}`
   },
   createDynamicVolumeSelectEntity: {
     label: "Create Audyssey Dynamic Volume select entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a select entity with the options Off, Light, Medium and Heavy. Only works if your AVR model has Audyssey Dynamic Volume."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a select entity with the options Off, Light, Medium and Heavy. ${autoDetectDescription("Audyssey Dynamic Volume")}`
   },
   createLateNightSelectEntity: {
     label: "Create Late Night select entity?",
-    items: [
-      { id: "true", label: "Yes (default)" },
-      { id: "false", label: "No" }
-    ],
-    description: "Creates a select entity for Late Night. Its options follow the Dolby format that is playing. Only works if your AVR model has Late Night."
+    items: AUTO_DETECT_ITEMS,
+    description: `Creates a select entity for Late Night. Its options follow the Dolby format that is playing. ${autoDetectDescription("Late Night")}`
   }
 };
 
 function entityOptionField(key: EntityOptionKey, values: ParsedManualConfig): FormSetting {
   const field = ENTITY_OPTION_FIELDS[key];
+  const value = String(values[`${key}Value`]);
+  const items = field.items.filter((item) => !item.onlyWhenSelected || item.id === value);
   return {
     id: key,
     label: { en: field.label },
-    field: { dropdown: { value: String(values[`${key}Value`]), items: field.items.map((item) => ({ id: item.id, label: { en: item.label } })) } },
+    field: { dropdown: { value, items: items.map((item) => ({ id: item.id, label: { en: item.label } })) } },
     ...(field.description ? { description: { en: field.description } } : {})
   };
 }
