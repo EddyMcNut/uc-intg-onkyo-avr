@@ -9,6 +9,7 @@ import { testConfigStore } from "./helpers/configStore.js";
 import { testAvrContexts } from "./helpers/contexts.js";
 import { testMediaBrowserServices } from "./helpers/mediaBrowserServices.js";
 import { clearTuneInPresets } from "./helpers/tuneInPresets.js";
+import { tuneInMenuReplies } from "./helpers/netMenuReplies.js";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -95,7 +96,11 @@ describe("two actions in the AVR's NET menu", () => {
       avrStateManager
     );
     const sent: string[] = [];
-    vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => void sent.push(command));
+    const reply = tuneInMenuReplies(testAvrContexts.get(AVR));
+    vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
+      sent.push(command);
+      reply(command);
+    });
     const handler = new PlayMediaCommandHandler(driver, avrStateManager, testAvrContexts, testMediaBrowserServices);
     const playPreset = (index: number, entityId = main) =>
       handler.handle({ entityId, mediaId: `tunein:preset:${index}`, mediaType: "radio", networkNavigationMode: "modern", netMenuDelay: 500, setZonePrefix: (cmd) => cmd });

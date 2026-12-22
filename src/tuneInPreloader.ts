@@ -3,6 +3,7 @@ import type { AvrContextRegistry } from "./avrContext.js";
 import { EiscpDriver } from "./eiscp.js";
 import log from "./loggers.js";
 import { NavigationStopped } from "./netMenuControl.js";
+import { netListTimeout, openTuneInMyPresets } from "./eiscpCommandWorkflow.js";
 import { delay, toHex } from "./utils.js";
 import { getTuneInMenuBrowseState } from "./tuneInMenuStore.js";
 
@@ -71,6 +72,16 @@ export class TuneInPreloader {
     }
   }
 
+  private async openMyPresets(entityId: string, myPresetsPosition: string, menuDelay: number): Promise<boolean> {
+    const context = this.avrContexts.forEntity(entityId);
+    if (!context) return false;
+    const notShown = await openTuneInMyPresets(context, (command) => this.eiscpInstance.raw(command), myPresetsPosition, netListTimeout(menuDelay));
+    if (!notShown) return true;
+    context.netMenu.assertCurrent();
+    log.warn("%s [%s] TuneIn presets not preloaded: the AVR did not show %s", logSource, entityId, notShown);
+    return false;
+  }
+
   // Only while nothing else uses the AVR's NET menu; any action of the user stops it (see netMenuControl.ts).
   async preloadTuneInPresets(entityId: string): Promise<void> {
     const context = this.avrContexts.forEntity(entityId);
@@ -89,17 +100,16 @@ export class TuneInPreloader {
       this.mediaServices.setTuneInBrowseContext(entityId, "My Presets");
       const legacy = this.eiscpInstance.eiscpConfig?.networkNavigationMode === "legacy";
       if (!legacy) {
-        await this.send("NTCTOP", menuDelay);
-        await this.send("NTCSELECT", menuDelay * 3);
+        if (!(await this.openMyPresets(entityId, myPresetsPosition, menuDelay))) return;
+        await this.requestTuneInPresetXml();
       } else {
         // Legacy receivers need time to finish entering the NET/TuneIn menu
         // after source selection. The modern TOP/SELECT sequence used to
         // provide this delay implicitly.
         await delay(Math.max(scanDelay, menuDelay * 3));
+        await this.send(`NLSI${myPresetsPosition}`, Math.max(scanDelay, menuDelay * 3));
+        await this.requestLegacyTuneInPresetXml(entityId, scanDelay);
       }
-      await this.send(`NLSI${myPresetsPosition}`, legacy ? Math.max(scanDelay, menuDelay * 3) : scanDelay);
-      if (legacy) await this.requestLegacyTuneInPresetXml(entityId, scanDelay);
-      else await this.requestTuneInPresetXml();
       await this.requestMissingPresets(entityId, scanDelay);
       await delay(scanDelay);
 

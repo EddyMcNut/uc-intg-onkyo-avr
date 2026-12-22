@@ -15,7 +15,7 @@ Good to know:
 
 ## Available simple commands
 
-These are the available `simple commands` in `v1.2.0` (687 commands):
+These are the available `simple commands` in `v1.2.1` (687 commands):
 
 - `ACCUEQ_OFF`
 - `ACCUEQ_ON_EX_FRONT_L_R`

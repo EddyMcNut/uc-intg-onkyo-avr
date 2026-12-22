@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 import * as uc from "@unfoldedcircle/integration-api";
 import path from "path";
 import { testConfigStore } from "./helpers/configStore.js";
+import { tuneInMenuReplies } from "./helpers/netMenuReplies.js";
 
 it("Media player browse returns TuneIn presets only for NET TuneIn", async () => {
   const registrarModule = await import("../src/entityRegistrar.js");
@@ -482,7 +483,9 @@ it("TuneIn service selection preloads My Presets for browsing", async () => {
   const { avrStateManager } = await import("./helpers/avrState.js");
   const { ZoneAgnosticUpdateProcessor } = processorModule as any;
 
+  const entityId = "M 1.2.3.4 main";
   const rawCommands: string[] = [];
+  const reply = tuneInMenuReplies(testAvrContexts.forEntity(entityId)!, { top: 0, tuneIn: 0, myPresets: 0 });
   const mockDriver = { updateEntityAttributes: () => true } as any;
   const mockEiscp = {
     config: { netMenuDelay: 0, tuneinPresetPosition: 1 },
@@ -490,10 +493,10 @@ it("TuneIn service selection preloads My Presets for browsing", async () => {
     command: async () => undefined,
     raw: async (cmd: string) => {
       rawCommands.push(cmd);
+      reply(cmd);
     }
   } as any;
 
-  const entityId = "M 1.2.3.4 main";
   const processor = new ZoneAgnosticUpdateProcessor(mockDriver, { ip: "1.2.3.4", albumArtURL: "na" } as any, mockEiscp, avrStateManager, testAvrContexts, testMediaBrowserServices, testConfigStore);
 
   avrStateManager.setPowerState(entityId, "on", mockDriver);

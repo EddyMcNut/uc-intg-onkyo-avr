@@ -245,6 +245,29 @@ it("IscpCommandParser records whether the AVR shows the playback screen or a lis
   expect(context.netScreen).toBe("list");
 });
 
+// NTCTOP, NTCSELECT and NLSI on a TX-RZ50: the NET top list, TuneIn's top list, My Presets.
+it("IscpCommandParser records the service and layer of the list each NLT header opens", async () => {
+  const { IscpCommandParser } = (await import("../src/eiscp-command-parser.js")) as { IscpCommandParser: new (...deps: any) => any };
+  const h = makeParserHarness({ source: "net", subSource: "tunein" });
+  const entityId = () => "TX-RZ50 192.168.2.103 main";
+  const parser = new IscpCommandParser(
+    entityId,
+    h.stateReader,
+    createParserEffects({ deezer: h.deezerStoreApi, tidal: h.tidalStoreApi, tuneInMenu: h.tuneInStoreApi }, testAvrContexts),
+    testAvrContexts
+  );
+  const context = testAvrContexts.forEntity(entityId())!;
+
+  parser.parse("NLT", "F3000003000C0000FFFF00NET");
+  expect(context.netList).toEqual({ service: "F3", layer: 0 });
+  parser.parse("NLT", "0E01000000090100FF0E00TuneIn Radio");
+  expect(context.netList).toEqual({ service: "0E", layer: 1 });
+  parser.parse("NLT", "0E02000000100210FF0E00My Presets");
+  expect(context.netList).toEqual({ service: "0E", layer: 2 });
+  parser.parse("NLT", "0E22000000000001000E00");
+  expect(context.netList).toBeUndefined();
+});
+
 it("IscpCommandParser updates browse state from NLT headers per active subsource", async () => {
   const parserModule = await import("../src/eiscp-command-parser.js");
   const { IscpCommandParser } = parserModule as { IscpCommandParser: new (...deps: any) => any };
