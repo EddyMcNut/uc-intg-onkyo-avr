@@ -29,19 +29,27 @@ function setup({ mode = "modern", style = "mypresets-alphabetical", presets = 16
   const sent: { command: string; t: number }[] = [];
   const start = Date.now();
   let menu = "root";
-  const show = (title: string) => {
+  // An NLT header: the list it opens and, for TuneIn's lists, its title.
+  const header = (service: string, layer: number) => {
+    context.netList = { service, layer };
+    context.netScreen = "list";
     context.netHeaderCount++;
+  };
+  const show = (title: string, layer: number) => {
+    header("0E", layer);
     testMediaBrowserServices.setTuneInBrowseContext(entityId, title);
   };
   vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
     sent.push({ command, t: Date.now() - start });
-    if (command === "NTCSELECT") {
+    if (command === "NTCTOP") {
+      header("F3", 0);
+    } else if (command === "NTCSELECT") {
       menu = "root";
-      show("TuneIn Radio");
+      show("TuneIn Radio", 1);
     } else if (command.startsWith("NLSI") && menu === "root") {
       menu = "presets";
       setTimeout(() => {
-        show("My Presets");
+        show("My Presets", 2);
         titles.slice(0, 10).forEach((title, i) => testMediaBrowserServices.ingestTuneInListEntry(entityId, `U${i}-${title}`));
       }, OPEN_DELAY);
     } else if (command.startsWith("NLAL") && command.slice(8, 10) === "02" && menu === "presets") {
@@ -86,8 +94,9 @@ describe("TuneIn My Presets: the whole list", () => {
     expect(commands()).toEqual(["NTCTOP", "NTCSELECT", "NLSI00001", expect.stringMatching(/^NLAL....02000003E7$/), "NLSI00012"]);
     expect(listTuneInPresets(entityId)).toHaveLength(16);
     expect(await finish(browse())).toBe(16);
-    // The request fits in the pause that is there anyway.
-    expect(sent[4].t - sent[2].t).toBe(2 * MENU_DELAY);
+    // Legacy: the request fits in the pause that is there anyway. Modern: the preset follows once the whole list is there.
+    if (mode === "legacy") expect(sent[4].t - sent[2].t).toBe(2 * MENU_DELAY);
+    else expect(sent[4].t - sent[2].t).toBeLessThan(2 * MENU_DELAY);
 
     sent.length = 0;
     await finish(playPreset(3));
@@ -134,7 +143,7 @@ describe("TuneIn My Presets: the whole list", () => {
   it("a browse during the preload waits for the whole list", async () => {
     const { preloader, browse } = setup();
     const preload = preloader.preloadTuneInPresets(entityId);
-    await vi.advanceTimersByTimeAsync(2450); // My Presets is open: ten rows
+    await vi.advanceTimersByTimeAsync(OPEN_DELAY + 10); // My Presets is open: ten rows
     expect(listTuneInPresets(entityId)).toHaveLength(10);
     await expect(finish(browse())).resolves.toBe(16);
     await preload;

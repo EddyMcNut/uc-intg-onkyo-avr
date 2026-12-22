@@ -3,6 +3,7 @@ import { testAvrContexts } from "./helpers/contexts.js";
 import { testConfigStore } from "./helpers/configStore.js";
 import { avrStateManager } from "./helpers/avrState.js";
 import { clearTuneInPresets } from "./helpers/tuneInPresets.js";
+import { tuneInMenuReplies } from "./helpers/netMenuReplies.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EiscpDriver } from "../src/eiscp.js";
 import { CommandSender } from "../src/commandSender.js";
@@ -13,6 +14,8 @@ import { TuneInPreloader } from "../src/tuneInPreloader.js";
 // Opening TuneIn walks the AVR's menu to collect the presets; playing a preset walks the same menu.
 const entityId = "TX-RZ50 192.0.2.103 main";
 const MENU_DELAY = 500;
+// Playing a preset in modern navigation: with My Presets open, it asks for the whole list before selecting the preset.
+const PLAY_PRESET_5 = ["NTCTOP", "NTCSELECT", "NLSI00001", "NLAL000002000003E7", "NLSI00005"];
 
 function setup(mode: "modern" | "legacy") {
   const driver = new EiscpDriver(
@@ -22,8 +25,11 @@ function setup(mode: "modern" | "legacy") {
     avrStateManager
   );
   const commands: string[] = [];
+  // Modern navigation waits for the list each step opens; legacy navigation uses fixed waits.
+  const reply = mode === "modern" ? tuneInMenuReplies(testAvrContexts.forEntity(entityId)!) : () => {};
   vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
     commands.push(command);
+    reply(command);
   });
   const preloader = new TuneInPreloader(driver, testAvrContexts, testMediaBrowserServices);
   const receiver = { maybeUpdateImage: vi.fn() };
@@ -81,7 +87,7 @@ describe("playing a TuneIn preset while the presets are being preloaded", () => 
     await vi.runAllTimersAsync();
     await Promise.all([preload, played]);
 
-    expect(commands).toEqual(["NSV0E0", "NTCTOP", "NTCSELECT", "NLSI00001", "NLSI00005"]);
+    expect(commands).toEqual(["NSV0E0", ...PLAY_PRESET_5]);
   });
 
   it("legacy: the preload sends nothing more once the preset is played", async () => {
@@ -108,7 +114,7 @@ describe("playing a TuneIn preset while the presets are being preloaded", () => 
     await preload;
 
     await expect(played).resolves.toBe(200);
-    expect(commands).toEqual(["NTCTOP", "NTCSELECT", "NLSI00001", "NLSI00005"]);
+    expect(commands).toEqual(PLAY_PRESET_5);
   });
 
   it.each(["media player", "remote entity"] as const)("another simple command of the %s leaves the preload running", async (entity) => {
@@ -132,7 +138,7 @@ describe("playing a TuneIn preset while the presets are being preloaded", () => 
     await preloader.preloadTuneInPresets(entityId);
     await vi.runAllTimersAsync();
     await played;
-    expect(commands).toEqual(["NTCTOP", "NTCSELECT", "NLSI00001", "NLSI00005"]);
+    expect(commands).toEqual(PLAY_PRESET_5);
 
     commands.length = 0;
     const preload = preloader.preloadTuneInPresets(entityId);

@@ -26,6 +26,9 @@ export class AvrContext {
   netScreen: "list" | "playback" | "unknown" = "unknown";
   // Number of NLT headers received (each one sets netScreen), so a caller can wait for the next one.
   netHeaderCount = 0;
+  // The list the last NLT header opened: its service ("F3" the NET top list, "0E" TuneIn) and layer (0 the NET top
+  // list, 1 a service's own top list); undefined on the playback screen or for a header without a layer.
+  netList: { service: string; layer: number } | undefined;
   // Where in each service's menu the AVR is, for the title-path media ids (titlePathIds.ts).
   readonly netPaths = new NetPathTracker();
   // Who may walk the NET menu, one sequence at a time (see netMenuControl.ts).

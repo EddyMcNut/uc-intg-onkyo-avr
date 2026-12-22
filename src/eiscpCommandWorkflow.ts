@@ -9,6 +9,43 @@ import log from "./loggers.js";
 // The TX-RZ50 sends a list of 156 rows in about a second.
 const PRESET_LIST_TIMEOUT = 2000;
 
+// How long the AVR may take to show a NET list. The TX-RZ50 shows TuneIn's top list about a second after NTCSELECT;
+// right after power-on, or when TuneIn answers slowly, it takes longer. A wait ends as soon as the list is shown, so
+// this only limits how long a step that fails takes. A configured NET menu delay above a third of it raises it.
+const NET_LIST_TIMEOUT = 5000;
+
+type NetList = { service: string; layer: number };
+const NET_TOP_LIST: NetList = { service: "F3", layer: 0 };
+const TUNEIN_TOP_LIST: NetList = { service: "0E", layer: 1 };
+const TUNEIN_MY_PRESETS_LIST: NetList = { service: "0E", layer: 2 };
+
+export function netListTimeout(menuDelay: number): number {
+  return Math.max(NET_LIST_TIMEOUT, menuDelay * 3);
+}
+
+// Send a NET menu command and wait until the AVR shows the list it opens (its NLT header). False when it did not
+// within `timeoutMs`.
+async function openNetList(context: AvrContext, raw: (command: string) => Promise<void>, command: string, list: NetList, timeoutMs: number): Promise<boolean> {
+  const headersBefore = context.netHeaderCount;
+  await raw(command);
+  return waitUntil(() => context.netHeaderCount > headersBefore && context.netList?.service === list.service && context.netList.layer === list.layer, timeoutMs);
+}
+
+// Open TuneIn's My Presets (modern navigation): the NET top list, TuneIn, My Presets at `menuPosition` ("00001"). Each
+// step selects a line in the list the previous one opened, so it is sent only once the AVR shows that list. Resolves
+// to undefined when My Presets is shown, otherwise to what the AVR did not show and after which command.
+export async function openTuneInMyPresets(context: AvrContext, raw: (command: string) => Promise<void>, menuPosition: string, timeoutMs: number): Promise<string | undefined> {
+  const steps = [
+    { command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" },
+    { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" },
+    { command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }
+  ];
+  for (const step of steps) {
+    if (!(await openNetList(context, raw, step.command, step.list, timeoutMs))) return `${step.name} within ${timeoutMs} ms after ${step.command}`;
+  }
+  return undefined;
+}
+
 export const NSS_SERVICE_NAMES: Readonly<Record<string, string[]>> = {
   NSS01: ["tuneinradio", "tunein"],
   NSS02: ["spotify"],
@@ -31,7 +68,9 @@ export interface EiscpCommandWorkflowDependencies {
   getConfig: () => Readonly<EiscpConfig>;
   raw: (command: string) => Promise<void>;
   netMenu: () => NetMenuControl;
-  publishMetadata: (metadata: WorkflowMetadata, command: string) => void;
+  // Patch the stored metadata (an undefined field clears it) and publish it.
+  publishMetadata: (metadata: Partial<WorkflowMetadata>, command: string) => void;
+  getMetadata: () => Partial<WorkflowMetadata>;
   avrContexts: AvrContextRegistry;
   // Whether the media browser shows My Presets (for at least one zone) instead of TuneIn's full menu.
   showsTuneInPresets: () => boolean;
@@ -51,6 +90,10 @@ export function extractNetworkServiceCode(command: string): string | undefined {
 /** Handles AVR-specific multi-command navigation while EiscpDriver owns transport concerns. */
 export class EiscpCommandWorkflow {
   private listSequence = 0;
+  // The TuneIn preset metadata placeholder: the last one shown, what it replaced, and the run that showed it.
+  private placeholder: WorkflowMetadata | undefined;
+  private metadataBeforePreset: Partial<WorkflowMetadata> = {};
+  private presetRun = 0;
 
   constructor(private readonly dependencies: EiscpCommandWorkflowDependencies) {}
 
@@ -96,17 +139,58 @@ export class EiscpCommandWorkflow {
     const menuPosition = String(config.tuneinPresetPosition ?? 1).padStart(5, "0");
 
     log.debug("eiscpCommandWorkflow: TuneIn preset command=%s mode=%s sequence=NTCTOP -> NTCSELECT -> NLSI%s -> NLSI%s", command, config.networkNavigationMode ?? "modern", menuPosition, presetIndex);
-    this.dependencies.publishMetadata({ artist: `Selecting preset ${preset}...`, album: "please wait" }, command);
+    // A preset that stops another one finds that one's placeholder: what was there before it is still to be restored.
+    const run = ++this.presetRun;
+    const current = this.dependencies.getMetadata();
+    if (!this.showsPlaceholder(current)) this.metadataBeforePreset = { artist: current.artist, album: current.album };
+    this.placeholder = { artist: `Selecting preset ${preset}...`, album: "please wait" };
+    this.dependencies.publishMetadata(this.placeholder, command);
+    let selected = false;
+    try {
+      const context = this.avrContext();
+      if (config.networkNavigationMode === "legacy" || !context) selected = await this.sendTuneInPresetTimed(menuPosition, presetIndex, menuDelay);
+      else selected = await this.sendTuneInPresetModern(context, preset, menuPosition, presetIndex, menuDelay);
+    } finally {
+      // Not selected (a list did not come, another action stopped it, a send failed): nothing would replace the
+      // placeholder, which stays stored, also through standby. Show what was there before, unless the AVR sent
+      // metadata of its own meanwhile.
+      if (!selected && run === this.presetRun && this.showsPlaceholder(this.dependencies.getMetadata())) this.dependencies.publishMetadata(this.metadataBeforePreset, command);
+    }
+  }
+
+  private showsPlaceholder(metadata: Partial<WorkflowMetadata>): boolean {
+    return this.placeholder !== undefined && metadata.artist === this.placeholder.artist && metadata.album === this.placeholder.album;
+  }
+
+  private async sendTuneInPresetModern(context: AvrContext, preset: number, menuPosition: string, presetIndex: string, menuDelay: number): Promise<boolean> {
+    const notShown = await openTuneInMyPresets(context, this.dependencies.raw, menuPosition, netListTimeout(menuDelay));
+    if (notShown) {
+      this.dependencies.netMenu().assertCurrent();
+      log.warn("eiscpCommandWorkflow: TuneIn preset %d not selected: the AVR did not show %s", preset, notShown);
+      return false;
+    }
+    await this.loadTuneInPresets(context);
+    await this.dependencies.raw(`NLSI${presetIndex}`);
+    return true;
+  }
+
+  // Legacy receivers: fixed waits between the steps, as their replies to each step are not known.
+  private async sendTuneInPresetTimed(menuPosition: string, presetIndex: string, menuDelay: number): Promise<boolean> {
     await this.dependencies.raw("NTCTOP");
     await delay(menuDelay);
     await this.dependencies.raw("NTCSELECT");
     await delay(menuDelay * 3);
     const openedAt = Date.now();
-    const headersBefore = this.avrContext()?.netHeaderCount ?? 0;
+    const context = this.avrContext();
+    const headersBefore = context?.netHeaderCount ?? 0;
     await this.dependencies.raw(`NLSI${menuPosition}`);
-    await this.loadTuneInPresets(headersBefore, menuDelay * 2);
+    if (context) {
+      const isOpen = () => context.netHeaderCount > headersBefore && context.tuneInPresets.state().contextTitle === "my presets";
+      if (await waitUntil(isOpen, menuDelay * 2)) await this.loadTuneInPresets(context);
+    }
     await delay(Math.max(0, menuDelay * 2 - (Date.now() - openedAt)));
     await this.dependencies.raw(`NLSI${presetIndex}`);
+    return true;
   }
 
   private avrContext(): AvrContext | undefined {
@@ -117,13 +201,9 @@ export class EiscpCommandWorkflow {
   // My Presets is open now, until the preset is selected. The AVR itself only shows its first ten rows, so when the
   // whole list is not known yet (the preset was played before or during the preload) ask for it here: a later request
   // would have to open My Presets again while the station plays.
-  private async loadTuneInPresets(headersBefore: number, openTimeoutMs: number): Promise<void> {
-    const context = this.avrContext();
-    if (!context || context.tuneInPresets.isComplete() || !this.dependencies.showsTuneInPresets()) return;
+  private async loadTuneInPresets(context: AvrContext): Promise<void> {
     const presets = context.tuneInPresets;
-
-    const isOpen = () => context.netHeaderCount > headersBefore && presets.state().contextTitle === "my presets";
-    if (!(await waitUntil(isOpen, openTimeoutMs))) return;
+    if (presets.isComplete() || !this.dependencies.showsTuneInPresets() || presets.state().contextTitle !== "my presets") return;
     const layer = toHex(context.tuneInMenu.nlsLayerNumber || 2, 2);
     const sequence = toHex(this.listSequence++ & 0xffff, 4);
     await this.dependencies.raw(`NLAL${sequence}${layer}000003E7`);

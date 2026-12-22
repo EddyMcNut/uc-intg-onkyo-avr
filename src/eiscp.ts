@@ -145,7 +145,8 @@ export class EiscpDriver extends EventEmitter {
           port: this.config.port,
           model: this.config.model
         });
-      }
+      },
+      getMetadata: () => this.commandParser.getMetadata()
     });
     if (this.listenerCount("error") === 0) {
       this.on("error", (err: Error) => {
