@@ -225,6 +225,63 @@ describe("EiscpCommandWorkflow", () => {
         expect(commands).toEqual(["SLI2B", "NSV0E0", "NLSI00001", "NLSI00005"]);
       });
 
+      // A service selection without TuneIn's list after 5 s: the AVR is asked what it shows (answered at once), then
+      // the selection is sent once more. Each step goes out as soon as the AVR has answered the one before.
+      it("modern: sends the service selection once more when the AVR dropped it", async () => {
+        const { workflow, commands, warn } = setup("modern", { tuneIn: 1200, myPresets: 300, dropsFirstService: true }, "192.0.2.35");
+        listingTuneIn("192.0.2.35");
+        const info = vi.spyOn(log, "info");
+        const sent = workflow.send("TIP05", "main");
+
+        await vi.advanceTimersByTimeAsync(500 + 5000 + 100); // NET input, the NET menu delay, 5 s for TuneIn, the answer to NLTQSTN
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NSV0E0"]);
+        expect(info).toHaveBeenCalledWith(expect.any(String), "TuneIn", 5000, "NSV0E0", "an unknown screen", "NSV0E0");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NSV0E0", "NLSI00001", "NLSI00005"]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("modern: goes on as soon as TuneIn's list comes, also when that is after the selection was sent again", async () => {
+        const { workflow, commands, warn } = setup("modern", { tuneIn: 7000, myPresets: 300 }, "192.0.2.36");
+        listingTuneIn("192.0.2.36");
+        const sent = workflow.send("TIP05", "main");
+
+        await vi.advanceTimersByTimeAsync(500 + 7000 + 100); // TuneIn's list of the first selection
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NSV0E0", "NLSI00001"]);
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NSV0E0", "NLSI00001", "NLSI00005"]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("modern: does not select TuneIn again when the AVR answers that it shows TuneIn's list", async () => {
+        const shown = testAvrContexts.get("TX-RZ30 192.0.2.37");
+        shown.netList = { service: "0E", layer: 1 };
+        shown.netScreen = "list";
+        const { workflow, commands, warn } = setup("modern", { tuneIn: 1200, myPresets: 300, dropsFirstService: true }, "192.0.2.37");
+        listingTuneIn("192.0.2.37");
+        const sent = workflow.send("TIP05", "main");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NLSI00001", "NLSI00005"]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("modern: selects nothing and says what the AVR showed when TuneIn's list does not come after the second selection", async () => {
+        const { workflow, commands, warn } = setup("modern", { tuneIn: undefined }, "192.0.2.38");
+        listingTuneIn("192.0.2.38");
+        const sent = workflow.send("TIP05", "main");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0E0", "NLTQSTN", "NSV0E0"]);
+        expect(warn).toHaveBeenCalledWith(expect.any(String), 5, "TuneIn after NSV0E0, also not within 10000 ms after sending it again (before that it showed list F3 layer 0)");
+      });
+
       it("legacy: keeps the NET top list and its selected line", async () => {
         const { workflow, commands } = setup("legacy", undefined, "192.0.2.31");
         listingTuneIn("192.0.2.31");

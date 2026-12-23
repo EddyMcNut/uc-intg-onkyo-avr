@@ -21,9 +21,18 @@ const NET_TOP_LIST: NetList = { service: "F3", layer: 0 };
 const TUNEIN_TOP_LIST: NetList = { service: "0E", layer: 1 };
 const TUNEIN_MY_PRESETS_LIST: NetList = { service: "0E", layer: 2 };
 
+// A service selection (NSV) the AVR has not answered with the service's list: right after a start-up a TX-RZ30 showed
+// no TuneIn list 5 s after NSV0E0, either because it dropped the selection or because TuneIn was still loading. The
+// AVR is asked which list it shows (NLTQSTN, answered within 40 ms by a TX-RZ50); unless that is the service's list,
+// the selection is sent once more and gets this long, as the service may still be loading.
+const SERVICE_RETRY_TIMEOUT = 10_000;
+const NET_LIST_QUERY_TIMEOUT = 1000;
+
 export function netListTimeout(menuDelay: number): number {
   return Math.max(NET_LIST_TIMEOUT, menuDelay * 3);
 }
+
+const shows = (context: AvrContext, list: NetList): boolean => context.netList?.service === list.service && context.netList.layer === list.layer;
 
 // Send a NET menu command and wait until the AVR shows the list it opens (its NLT header). False when it did not
 // within `timeoutMs`. Only headers after the command went out count: one that comes while it waits in the send queue
@@ -33,7 +42,30 @@ async function openNetList(context: AvrContext, raw: Raw, command: string, list:
   await raw(command, () => {
     headersBefore = context.netHeaderCount;
   });
-  return waitUntil(() => context.netHeaderCount > headersBefore && context.netList?.service === list.service && context.netList.layer === list.layer, timeoutMs);
+  return waitUntil(() => context.netHeaderCount > headersBefore && shows(context, list), timeoutMs);
+}
+
+// Ask the AVR which NET list it shows; resolves as soon as it answers, to a description for the log.
+async function askNetList(context: AvrContext, raw: Raw): Promise<string> {
+  let headersBefore = context.netHeaderCount;
+  await raw("NLTQSTN", () => {
+    headersBefore = context.netHeaderCount;
+  });
+  if (!(await waitUntil(() => context.netHeaderCount > headersBefore, NET_LIST_QUERY_TIMEOUT))) return "no answer to NLTQSTN";
+  if (context.netList) return `list ${context.netList.service} layer ${context.netList.layer}`;
+  return context.netScreen === "playback" ? "a playback screen" : "an unknown screen";
+}
+
+// Select a NET service (NSV) and wait until the AVR shows its list; when it does not, ask what it shows and send the
+// selection once more (see SERVICE_RETRY_TIMEOUT). Each wait ends as soon as the list is shown.
+async function selectNetService(context: AvrContext, raw: Raw, command: string, list: NetList, name: string, timeoutMs: number): Promise<string | undefined> {
+  if (await openNetList(context, raw, command, list, timeoutMs)) return undefined;
+  const shown = await askNetList(context, raw);
+  if (shows(context, list)) return undefined;
+  log.info("eiscpCommandWorkflow: the AVR did not show %s within %d ms after %s (it shows %s), sending %s again", name, timeoutMs, command, shown, command);
+  const retryMs = Math.max(SERVICE_RETRY_TIMEOUT, timeoutMs);
+  if (await openNetList(context, raw, command, list, retryMs)) return undefined;
+  return `${name} after ${command}, also not within ${retryMs} ms after sending it again (before that it showed ${shown})`;
 }
 
 // Open TuneIn's My Presets (modern navigation): TuneIn, then My Presets at `menuPosition` ("00001"). Each step selects
@@ -42,13 +74,13 @@ async function openNetList(context: AvrContext, raw: Raw, command: string, list:
 // TuneIn only while TuneIn is in use. Resolves to undefined when My Presets is shown, otherwise to what the AVR did not
 // show and after which command.
 export async function openTuneInMyPresets(context: AvrContext, raw: Raw, menuPosition: string, timeoutMs: number, tuneInServiceId?: string): Promise<string | undefined> {
-  const openTuneIn = tuneInServiceId
-    ? [{ command: `NSV${tuneInServiceId.toUpperCase()}0`, list: TUNEIN_TOP_LIST, name: "TuneIn" }]
-    : [
-        { command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" },
-        { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" }
-      ];
-  const steps = [...openTuneIn, { command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }];
+  const steps = [{ command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }];
+  if (tuneInServiceId) {
+    const notShown = await selectNetService(context, raw, `NSV${tuneInServiceId.toUpperCase()}0`, TUNEIN_TOP_LIST, "TuneIn", timeoutMs);
+    if (notShown) return notShown;
+  } else {
+    steps.unshift({ command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" }, { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" });
+  }
   for (const step of steps) {
     if (!(await openNetList(context, raw, step.command, step.list, timeoutMs))) return `${step.name} within ${timeoutMs} ms after ${step.command}`;
   }
