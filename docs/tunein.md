@@ -43,7 +43,13 @@ To set up an Activity for TuneIn, have a look at these screenshots:
   ![](../screenshots/tunein-ui-pic.jpg)
 
 - After a power-on from standby, the AVR's NET part might only be ready after max 20 seconds, while inputs like DAB are ready much sooner.
-- The integration holds TuneIn commands until the AVR reports that NET is ready, so long delays in the activity aren't needed. Unfortunately not all models report being ready for NET commands, in that case the integration will not hold TuneIn commands: then in the startup sequence you need to add a delay of about 20 s between switching on and the TuneIn step.
+- If configured `Modern` for `Network navigation`, the integration holds TuneIn commands until the AVR reports that NET is ready, so long delays in the activity aren't needed. For reliable startup you could set:
+  - Switch ON
+  - Delay 3000ms
+  - InputSource = TuneIn
+  - Delay 3000ms
+  - TUNEIN_PRESET_X
+- Unfortunately not all models report being ready for NET commands, in that case the integration will not hold TuneIn commands: then in the startup sequence you need to add a delay of about 20 s between switching on and the TuneIn step.
 
 - If selecting preset is not always working, consider running setup again and set `NET sub source selection delay` to a higher value.
 
