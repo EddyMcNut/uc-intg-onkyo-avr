@@ -146,6 +146,8 @@ export default class ConnectCoordinator {
         }
         queriedPhysicalAvrs.add(physicalAVR);
         await this.queryAvrState(avrEntry, physicalConnection.eiscp, "after connection");
+        // Whether this AVR reports its NET connection status, which ends its start-up after power-on (see netStartup.ts).
+        await physicalConnection.eiscp.raw("NDSQSTN").catch((err) => log.debug("%s NET status query not sent: %s", logSource, err));
       }
     }
 

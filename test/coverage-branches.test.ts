@@ -228,14 +228,15 @@ describe("eISCP command routing branches", () => {
     expect(extractNetworkServiceCode("NOPE")).toBeUndefined();
     expect(isTuneInPresetCommand("TIP01")).toBe(true);
     expect(isTuneInPresetCommand("TIPGG")).toBe(false);
+    // Answered at once, carried out after that (modern navigation).
     await driver.sendIscp("NSV0A0", "zone2");
-    expect(raw).toHaveBeenCalledWith("NSV0A0");
+    await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NSV0A0"));
     raw.mockClear();
     await driver.sendIscp("TIP01", "main");
-    expect(raw).toHaveBeenCalledWith("NTCTOP");
+    await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NTCTOP", expect.any(Function)));
     raw.mockClear();
     await driver.sendIscp("NSS01", "main");
-    expect(raw).toHaveBeenCalledWith("NTCTOP");
+    await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NTCTOP"));
     expect(driver.commandToIscp("listening-mode", "not-known", "main")).toBe("LMDnot-known");
     expect(driver.commandToIscp("listening-mode", "Stereo", "main")).toBe("LMD00");
   });

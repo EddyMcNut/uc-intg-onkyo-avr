@@ -15,6 +15,8 @@ const PRESET_LIST_TIMEOUT = 2000;
 const NET_LIST_TIMEOUT = 5000;
 
 type NetList = { service: string; layer: number };
+// Send a raw command; `onSent` is called right before it goes out, which can be a while after it was queued.
+type Raw = (command: string, onSent?: () => void) => Promise<void>;
 const NET_TOP_LIST: NetList = { service: "F3", layer: 0 };
 const TUNEIN_TOP_LIST: NetList = { service: "0E", layer: 1 };
 const TUNEIN_MY_PRESETS_LIST: NetList = { service: "0E", layer: 2 };
@@ -24,22 +26,29 @@ export function netListTimeout(menuDelay: number): number {
 }
 
 // Send a NET menu command and wait until the AVR shows the list it opens (its NLT header). False when it did not
-// within `timeoutMs`.
-async function openNetList(context: AvrContext, raw: (command: string) => Promise<void>, command: string, list: NetList, timeoutMs: number): Promise<boolean> {
-  const headersBefore = context.netHeaderCount;
-  await raw(command);
+// within `timeoutMs`. Only headers after the command went out count: one that comes while it waits in the send queue
+// belongs to something before it.
+async function openNetList(context: AvrContext, raw: Raw, command: string, list: NetList, timeoutMs: number): Promise<boolean> {
+  let headersBefore = context.netHeaderCount;
+  await raw(command, () => {
+    headersBefore = context.netHeaderCount;
+  });
   return waitUntil(() => context.netHeaderCount > headersBefore && context.netList?.service === list.service && context.netList.layer === list.layer, timeoutMs);
 }
 
-// Open TuneIn's My Presets (modern navigation): the NET top list, TuneIn, My Presets at `menuPosition` ("00001"). Each
-// step selects a line in the list the previous one opened, so it is sent only once the AVR shows that list. Resolves
-// to undefined when My Presets is shown, otherwise to what the AVR did not show and after which command.
-export async function openTuneInMyPresets(context: AvrContext, raw: (command: string) => Promise<void>, menuPosition: string, timeoutMs: number): Promise<string | undefined> {
-  const steps = [
-    { command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" },
-    { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" },
-    { command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }
-  ];
+// Open TuneIn's My Presets (modern navigation): TuneIn, then My Presets at `menuPosition` ("00001"). Each step selects
+// a line in the list the previous one opened, so it is sent only once the AVR shows that list. TuneIn is selected as
+// the service `tuneInServiceId` (NSV), otherwise by the NET top list (NTCTOP) and its selected line (NTCSELECT), which is
+// TuneIn only while TuneIn is in use. Resolves to undefined when My Presets is shown, otherwise to what the AVR did not
+// show and after which command.
+export async function openTuneInMyPresets(context: AvrContext, raw: Raw, menuPosition: string, timeoutMs: number, tuneInServiceId?: string): Promise<string | undefined> {
+  const openTuneIn = tuneInServiceId
+    ? [{ command: `NSV${tuneInServiceId.toUpperCase()}0`, list: TUNEIN_TOP_LIST, name: "TuneIn" }]
+    : [
+        { command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" },
+        { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" }
+      ];
+  const steps = [...openTuneIn, { command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }];
   for (const step of steps) {
     if (!(await openNetList(context, raw, step.command, step.list, timeoutMs))) return `${step.name} within ${timeoutMs} ms after ${step.command}`;
   }
@@ -66,7 +75,7 @@ export interface WorkflowMetadata {
 
 export interface EiscpCommandWorkflowDependencies {
   getConfig: () => Readonly<EiscpConfig>;
-  raw: (command: string) => Promise<void>;
+  raw: Raw;
   netMenu: () => NetMenuControl;
   // Patch the stored metadata (an undefined field clears it) and publish it.
   publishMetadata: (metadata: Partial<WorkflowMetadata>, command: string) => void;
@@ -97,9 +106,15 @@ export class EiscpCommandWorkflow {
 
   constructor(private readonly dependencies: EiscpCommandWorkflowDependencies) {}
 
+  // Whether the caller may answer the Remote before `send` is done: in modern navigation always; in legacy navigation
+  // only while the AVR starts up, so legacy answers as before otherwise.
+  answersAtOnce(): boolean {
+    return this.dependencies.getConfig().networkNavigationMode !== "legacy" || (this.avrContext()?.netStartup.isStarting() ?? false);
+  }
+
   async send(command: string, zone: string): Promise<void> {
     if (isTuneInPresetCommand(command)) {
-      const play = () => this.sendTuneInPreset(command);
+      const play = () => this.sendTuneInPreset(command, zone);
       const presets = this.avrContext()?.tuneInPresets;
       await this.dependencies.netMenu().navigate("TuneIn preset", () => (presets ? presets.whileCollecting(play) : play()));
       return;
@@ -123,6 +138,7 @@ export class EiscpCommandWorkflow {
   private async selectService(zone: string, select: () => Promise<void>): Promise<void> {
     const netMenu = this.dependencies.netMenu();
     const selected = await netMenu.navigate("service selection", async () => {
+      await this.waitForStartup("service selection");
       await select();
       return true;
     });
@@ -131,14 +147,26 @@ export class EiscpCommandWorkflow {
     await this.dependencies.raw(`${getZonePrefix("SLI", zone)}QSTN`);
   }
 
-  private async sendTuneInPreset(command: string): Promise<void> {
+  // While the AVR starts up after power-on it drops NET commands (see netStartup.ts). Waiting within the sequence keeps
+  // the order of the user's actions: a later one stops this one, also while it waits.
+  private async waitForStartup(label: string): Promise<void> {
+    const startup = this.avrContext()?.netStartup;
+    if (!startup?.isStarting()) return;
+    log.info("eiscpCommandWorkflow: %s waits until the AVR has started up", label);
+    const waitStart = Date.now();
+    await startup.ready();
+    this.dependencies.netMenu().assertCurrent();
+    log.info("eiscpCommandWorkflow: %s continues, %d ms later", label, Date.now() - waitStart);
+  }
+
+  private async sendTuneInPreset(command: string, zone: string): Promise<void> {
     const config = this.dependencies.getConfig();
     const preset = parseInt(command.slice(3), 16);
     const presetIndex = String(preset).padStart(5, "0");
     const menuDelay = config.netMenuDelay ?? 2500;
     const menuPosition = String(config.tuneinPresetPosition ?? 1).padStart(5, "0");
 
-    log.debug("eiscpCommandWorkflow: TuneIn preset command=%s mode=%s sequence=NTCTOP -> NTCSELECT -> NLSI%s -> NLSI%s", command, config.networkNavigationMode ?? "modern", menuPosition, presetIndex);
+    log.debug("eiscpCommandWorkflow: TuneIn preset command=%s mode=%s My Presets=NLSI%s preset=NLSI%s", command, config.networkNavigationMode ?? "modern", menuPosition, presetIndex);
     // A preset that stops another one finds that one's placeholder: what was there before it is still to be restored.
     const run = ++this.presetRun;
     const current = this.dependencies.getMetadata();
@@ -147,9 +175,10 @@ export class EiscpCommandWorkflow {
     this.dependencies.publishMetadata(this.placeholder, command);
     let selected = false;
     try {
+      await this.waitForStartup(command);
       const context = this.avrContext();
       if (config.networkNavigationMode === "legacy" || !context) selected = await this.sendTuneInPresetTimed(menuPosition, presetIndex, menuDelay);
-      else selected = await this.sendTuneInPresetModern(context, preset, menuPosition, presetIndex, menuDelay);
+      else selected = await this.sendTuneInPresetModern(context, preset, menuPosition, presetIndex, menuDelay, zone);
     } finally {
       // Not selected (a list did not come, another action stopped it, a send failed): nothing would replace the
       // placeholder, which stays stored, also through standby. Show what was there before, unless the AVR sent
@@ -162,8 +191,15 @@ export class EiscpCommandWorkflow {
     return this.placeholder !== undefined && metadata.artist === this.placeholder.artist && metadata.album === this.placeholder.album;
   }
 
-  private async sendTuneInPresetModern(context: AvrContext, preset: number, menuPosition: string, presetIndex: string, menuDelay: number): Promise<boolean> {
-    const notShown = await openTuneInMyPresets(context, this.dependencies.raw, menuPosition, netListTimeout(menuDelay));
+  // TuneIn is selected as a service, after the NET input, as the input selection does: whatever the AVR showed or
+  // played before, it then shows TuneIn's top list.
+  private async sendTuneInPresetModern(context: AvrContext, preset: number, menuPosition: string, presetIndex: string, menuDelay: number, zone: string): Promise<boolean> {
+    const tuneIn = context.avrInfo.findNetServiceByName(NSS_SERVICE_NAMES.NSS01);
+    if (tuneIn) {
+      await this.dependencies.raw(`${getZonePrefix("SLI", zone)}2B`);
+      await delay(menuDelay);
+    }
+    const notShown = await openTuneInMyPresets(context, this.dependencies.raw, menuPosition, netListTimeout(menuDelay), tuneIn?.id);
     if (notShown) {
       this.dependencies.netMenu().assertCurrent();
       log.warn("eiscpCommandWorkflow: TuneIn preset %d not selected: the AVR did not show %s", preset, notShown);

@@ -11,6 +11,7 @@ import { NetPathTracker } from "./netPathTracker.js";
 import { BluetoothTxControl } from "./bluetoothTransmitter.js";
 import type { SoundOptions } from "./soundSettings.js";
 import { NetMenuControl } from "./netMenuControl.js";
+import { NetStartup } from "./netStartup.js";
 
 export class AvrContext {
   readonly tunerPresets = new TunerPresetStore();
@@ -33,6 +34,8 @@ export class AvrContext {
   readonly netPaths = new NetPathTracker();
   // Who may walk the NET menu, one sequence at a time (see netMenuControl.ts).
   readonly netMenu = new NetMenuControl();
+  // Whether the AVR is still starting up after power-on, so NET commands wait (see netStartup.ts).
+  readonly netStartup = new NetStartup();
   // Changes of the Bluetooth transmitter setting, one at a time (see bluetoothTransmitter.ts).
   readonly bluetoothTx = new BluetoothTxControl();
   // The Late Night options for the format playing in the main zone; unset until the AVR reported one.

@@ -27,7 +27,9 @@ function setup(mode: "modern" | "legacy") {
   const commands: string[] = [];
   // Modern navigation waits for the list each step opens; legacy navigation uses fixed waits.
   const reply = mode === "modern" ? tuneInMenuReplies(testAvrContexts.forEntity(entityId)!) : () => {};
-  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (data: string | (() => string)) => Promise<void> }, "enqueueSend").mockImplementation(async (data) => {
+    // A function gives the command when its turn comes (as EiscpDriver.enqueueSend calls it).
+    const command = typeof data === "function" ? data() : data;
     commands.push(command);
     reply(command);
   });
