@@ -199,6 +199,8 @@ describe("sendIscp routing through commandToIscp", () => {
     });
 
     await driver.command("input-selector.spotify");
+    // Answered at once, carried out after that (modern navigation).
+    await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
 
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
     expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0A0");
@@ -206,12 +208,14 @@ describe("sendIscp routing through commandToIscp", () => {
 
     rawSpy.mockClear();
     await driver.command({ zone: "main", command: "input-selector", args: "TuneIn Radio" });
+    await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
     expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0E0");
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
 
     rawSpy.mockClear();
     await driver.command({ zone: "main", command: "input-selector", args: "Play Queue" });
+    await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
     expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV1D0");
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
@@ -222,8 +226,10 @@ describe("sendIscp routing through commandToIscp", () => {
     const rawSpy = vi.spyOn(driver, "raw").mockResolvedValue(undefined);
     // Test sendIscp directly via private method
     await driver.sendIscp("TIP01");
-    // handleTIPsend sends NTCTOP, waits, sends NTCSELECT, waits, sends NLSI
-    expect(rawSpy).toHaveBeenCalledWith("NTCTOP");
+    // Answered at once, carried out after that (modern navigation). The AVR info of the test above lists TuneIn, so the
+    // preset selects the NET input and then TuneIn as a service.
+    await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledWith("NSV0E0", expect.any(Function)));
+    expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
   });
 });
 

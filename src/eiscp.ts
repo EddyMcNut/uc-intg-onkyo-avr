@@ -7,6 +7,7 @@ import EventEmitter from "events";
 import { eiscpMappings } from "./eiscp-mappings.js";
 import { DEFAULT_QUEUE_THRESHOLD, buildEntityId, buildPhysicalAvrId } from "./configConstants.js";
 import type { NetMenuControl } from "./netMenuControl.js";
+import type { NetStartup } from "./netStartup.js";
 import { delay } from "./utils.js";
 import { IscpCommandParser } from "./eiscp-command-parser.js";
 import { createDefaultParserEffects } from "./parserEffects.js";
@@ -31,6 +32,10 @@ const VALUE_MAPPINGS = eiscpMappings.value_mappings;
 const logSource = "eISCP:";
 const IGNORED_COMMANDS = new Set(["NMS", "NPB", "NJA", "EDV", "NFI", "NDN", "NTR", "NDS", "NLU"]); // Commands to ignore from AVR (NMS=menu, NPB=playback info, NLU=list URL info)
 const THROTTLED_COMMANDS = new Set(["IFA", "IFV", "FLD"]); // Commands to send to incoming queue for throttling
+// Power on of any zone: from standby it starts the AVR up (see netStartup.ts).
+const POWER_ON = /^(PWR|ZPW|PW3|PW4)01/;
+// The AVR's power report of a zone: zone and state.
+const POWER_STATE = /^(PWR|ZPW|PW3|PW4)(00|01)/;
 const FLD_VOLUME_HEX_PREFIX = "566F6C756D65"; // "Volume" in hex - skip these FLD messages
 // Largest ISCP frame accepted. The largest real messages are the NRI info document (~10–20 KB) and album-art chunks;
 // a header claiming more is garbage (or a different protocol on the port), and waiting for that many bytes would only
@@ -132,7 +137,7 @@ export class EiscpDriver extends EventEmitter {
       getConfig: () => this.config,
       showsTuneInPresets: () =>
         (this.config.configuredZones ?? ["main"]).some((zone) => findAvrConfig(this.configSource, buildEntityId(this.config.model!, this.config.host!, zone))?.tuneinMenuStyle !== "full"),
-      raw: (command) => this.raw(command),
+      raw: (...args) => this.raw(...args),
       netMenu: () => this.netMenu(),
       publishMetadata: (metadata, command) => {
         this.commandParser.patchMetadata(metadata);
@@ -286,6 +291,7 @@ export class EiscpDriver extends EventEmitter {
         this.tcpBuffer = Buffer.alloc(0); // Clear any stale bytes from a previous connection.
         this.listRequests.reset();
         this.isConnected = true;
+        this.netStartup().connected();
         this.emit("connect"); // Emit connect event for waitForConnect()
       })
       .on("close", () => {
@@ -349,6 +355,10 @@ export class EiscpDriver extends EventEmitter {
           let value = iscpMessage.slice(3);
 
           // log.info("%s RAW (0) RECEIVE: [%s] %s %s", logSource, command, value);
+
+          const power = POWER_STATE.exec(iscpMessage);
+          if (command === "NDS") this.netStartup().netStatusReported();
+          else if (power) this.netStartup().powerReported(power[1], power[2] === "01");
 
           if (IGNORED_COMMANDS.has(command)) {
             continue;
@@ -459,6 +469,7 @@ export class EiscpDriver extends EventEmitter {
         const commands = typeof data === "function" ? [data()] : typeof data === "string" ? [data] : data;
         if (this.isConnected && this.eiscp) {
           for (const cmd of commands) {
+            if (POWER_ON.test(cmd.replace(/^![0-9a-zA-Z]/, ""))) this.netStartup().powerOnSent();
             this.eiscp.write(createEiscpPacket(cmd));
           }
           this.lastSendTime = Date.now();
@@ -504,12 +515,18 @@ export class EiscpDriver extends EventEmitter {
   }
 
   // Send a raw ISCP command. Rejects when it belongs to a NET menu sequence that was stopped (see netMenuControl.ts).
-  async raw(data: string): Promise<void> {
+  // `onSent` is called right before the command goes out, which can be a while after it was queued.
+  async raw(data: string, onSent?: () => void): Promise<void> {
     if (!data) {
       throw new Error("No data provided");
     }
     this.netMenu().assertCurrent();
-    return this.enqueueSend(data);
+    if (!onSent) return this.enqueueSend(data);
+    this.listRequests.noteQueued(data.replace(/^![0-9a-zA-Z]/, ""));
+    return this.enqueueSend(() => {
+      onSent();
+      return data;
+    });
   }
 
   // Drop a command when the transport is still pacing a previous send. This is
@@ -570,7 +587,14 @@ export class EiscpDriver extends EventEmitter {
     }
 
     // Handle TuneIn preset navigation.
-    await this.commandWorkflow.send(iscpCommand, zone);
+    const done = this.commandWorkflow.send(iscpCommand, zone);
+    if (this.netMenu().isNavigating() || !this.commandWorkflow.answersAtOnce()) {
+      await done;
+      return;
+    }
+    // Answered before it is carried out: the Remote only needs to know the command was accepted, and the walk can take
+    // long (waiting for the AVR to start up, for its lists). Within a sequence the caller waits for its parts.
+    done.catch((err) => log.warn("%s %s not carried out: %s", logSource, iscpCommand, err));
   }
 
   // Send a simple command for a name learned from the AVR. Returns false when `commandId` is not one.
@@ -651,6 +675,10 @@ export class EiscpDriver extends EventEmitter {
 
   private netMenu(): NetMenuControl {
     return this.avrContexts.get(buildPhysicalAvrId(this.config.model ?? "", this.config.host ?? "")).netMenu;
+  }
+
+  private netStartup(): NetStartup {
+    return this.avrContexts.get(buildPhysicalAvrId(this.config.model ?? "", this.config.host ?? "")).netStartup;
   }
 
   private commandToIscp(command: string, args: string | number | undefined, zone: string): string {

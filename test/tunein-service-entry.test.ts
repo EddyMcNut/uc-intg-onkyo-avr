@@ -115,7 +115,7 @@ describe("handleNlt confirms the service once", () => {
 
     expect(state.isServiceEntryPending(ENTITY, "tunein")).toBe(false);
     // The preload starts with the My Presets navigation (modern: NTCTOP first).
-    expect(eiscp.raw).toHaveBeenCalledWith("NTCTOP");
+    expect(eiscp.raw).toHaveBeenCalledWith("NTCTOP", expect.any(Function));
   });
 });
 

@@ -30,7 +30,7 @@ it("connect creates physical connections and zone instances when missing", async
   const ConnectCoordinator = mod.default as any;
 
   let createAndConnectCalled = false;
-  const fakePhysicalConn = { eiscp: { connected: true }, commandReceiver: {}, avrConfig: { model: "M", ip: "1.2.3.4", port: 60128 } };
+  const fakePhysicalConn = { eiscp: { connected: true, raw: async () => {} }, commandReceiver: {}, avrConfig: { model: "M", ip: "1.2.3.4", port: 60128 } };
   let storedConn: any = undefined;
   const connMgr = {
     getPhysicalConnection: () => storedConn,

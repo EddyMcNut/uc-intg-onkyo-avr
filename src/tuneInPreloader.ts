@@ -72,10 +72,12 @@ export class TuneInPreloader {
     }
   }
 
+  // Through the NET top list, not by selecting TuneIn as a service: the preload starts once the AVR reports TuneIn in
+  // use, and leaves it as it is.
   private async openMyPresets(entityId: string, myPresetsPosition: string, menuDelay: number): Promise<boolean> {
     const context = this.avrContexts.forEntity(entityId);
     if (!context) return false;
-    const notShown = await openTuneInMyPresets(context, (command) => this.eiscpInstance.raw(command), myPresetsPosition, netListTimeout(menuDelay));
+    const notShown = await openTuneInMyPresets(context, (command, onSent) => this.eiscpInstance.raw(command, onSent), myPresetsPosition, netListTimeout(menuDelay));
     if (!notShown) return true;
     context.netMenu.assertCurrent();
     log.warn("%s [%s] TuneIn presets not preloaded: the AVR did not show %s", logSource, entityId, notShown);

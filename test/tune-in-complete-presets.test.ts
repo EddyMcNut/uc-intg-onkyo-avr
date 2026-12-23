@@ -39,7 +39,9 @@ function setup({ mode = "modern", style = "mypresets-alphabetical", presets = 16
     header("0E", layer);
     testMediaBrowserServices.setTuneInBrowseContext(entityId, title);
   };
-  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (data: string | (() => string)) => Promise<void> }, "enqueueSend").mockImplementation(async (data) => {
+    // A function gives the command when its turn comes (as EiscpDriver.enqueueSend calls it).
+    const command = typeof data === "function" ? data() : data;
     sent.push({ command, t: Date.now() - start });
     if (command === "NTCTOP") {
       header("F3", 0);

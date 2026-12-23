@@ -307,4 +307,38 @@ describe("EiscpDriver TCP lifecycle", () => {
     driver.disconnect();
     await closeServer(server);
   });
+
+  // From standby a TX-RZ50 reported power on 0.2–4.2 s after PWR01 and ended its start-up with its NET status (NDS).
+  it("tracks the AVR's start-up: from a power-on in standby until NDS, even with a quick power report", async () => {
+    let peer: net.Socket | undefined;
+    const { server, port } = await startServer((socket) => {
+      peer = socket;
+      socket.write(createEiscpPacket("PWR00")); // the answer to the power query after connecting
+      socket.write(createEiscpPacket("NDSE-x")); // the answer to the NET status query after connecting
+      socket.on("data", (data) => {
+        if (data.includes("PWR01")) setTimeout(() => socket.write(createEiscpPacket("PWR01")), 200);
+      });
+    });
+    const driver = new EiscpDriver({ model: "TX-RZ50 startup", host: "127.0.0.1", port }, testAvrContexts, testConfigStore);
+    const { netStartup } = testAvrContexts.get("TX-RZ50 startup 127.0.0.1");
+    await driver.connect();
+    await driver.waitForConnect(1000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await driver.raw("PWR01");
+    expect(netStartup.isStarting()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(netStartup.isStarting()).toBe(true); // power on reported after 0.2 s: still starting up
+
+    peer?.write(createEiscpPacket("NDSE-x"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(netStartup.isStarting()).toBe(false);
+
+    // Already on: a power-on does not wait.
+    await driver.raw("PWR01");
+    expect(netStartup.isStarting()).toBe(false);
+
+    driver.disconnect();
+    await closeServer(server);
+  });
 });

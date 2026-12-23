@@ -83,7 +83,9 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
       .forEach((title, index) => adapter.handleNls(entityId, `U${index}-${title} %s`));
   }
 
-  vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
+  vi.spyOn(driver as unknown as { enqueueSend: (data: string | (() => string)) => Promise<void> }, "enqueueSend").mockImplementation(async (data) => {
+    // A function gives the command when its turn comes (as EiscpDriver.enqueueSend calls it).
+    const command = typeof data === "function" ? data() : data;
     commands.push(command);
     if (command === "NTCTOP") emitMenu("net");
     else if (command === "NSV0E0") emitMenu("root");

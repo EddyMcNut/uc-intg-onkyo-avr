@@ -97,7 +97,9 @@ describe("two actions in the AVR's NET menu", () => {
     );
     const sent: string[] = [];
     const reply = tuneInMenuReplies(testAvrContexts.get(AVR));
-    vi.spyOn(driver as unknown as { enqueueSend: (command: string) => Promise<void> }, "enqueueSend").mockImplementation(async (command) => {
+    vi.spyOn(driver as unknown as { enqueueSend: (data: string | (() => string)) => Promise<void> }, "enqueueSend").mockImplementation(async (data) => {
+      // A function gives the command when its turn comes (as EiscpDriver.enqueueSend calls it).
+      const command = typeof data === "function" ? data() : data;
       sent.push(command);
       reply(command);
     });
