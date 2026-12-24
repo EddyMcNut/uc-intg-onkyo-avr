@@ -266,6 +266,11 @@ it("IscpCommandParser records the service and layer of the list each NLT header 
   expect(context.netList).toEqual({ service: "0E", layer: 2 });
   parser.parse("NLT", "0E22000000000001000E00");
   expect(context.netList).toBeUndefined();
+  expect(context.netService).toBe("0E");
+  // Spotify after NSV0A0: its playback screen, no list, but its service.
+  parser.parse("NLT", "0a22000000000001000A00");
+  expect(context.netList).toBeUndefined();
+  expect(context.netService).toBe("0A");
 });
 
 it("IscpCommandParser updates browse state from NLT headers per active subsource", async () => {

@@ -2,8 +2,9 @@
 // header comes after a time of the AVR's own. Default times as recorded: the NET top list ~300 ms after NTCTOP,
 // TuneIn's top list ~1200 ms after NTCSELECT, My Presets ~300 ms after NLSI. A time of undefined: that list never comes.
 // Selecting TuneIn as a service (NSV0E0) shows the NET top list at once and TuneIn's top list after `tuneIn`; with
-// `dropsFirstService` the first one does nothing, as an AVR that is busy may do. NLTQSTN is answered at once with
-// what is shown.
+// `dropsFirstService` the first one does nothing, as an AVR that is busy may do. Another service (NSVxx0) shows the
+// NET top list at once and its own header after `service` (Spotify, 0A, its playback screen; others their top list).
+// NLTQSTN is answered at once with what is shown.
 // The replies use setTimeout, so tests with fake timers control them.
 import type { AvrContext } from "../../src/avrContext.js";
 
@@ -11,6 +12,7 @@ export interface TuneInMenuTiming {
   top?: number;
   tuneIn?: number;
   myPresets?: number;
+  service?: number;
   dropsFirstService?: boolean;
 }
 
@@ -21,19 +23,24 @@ export function tuneInMenuReplies(context: AvrContext, timing: TuneInMenuTiming 
   let showing: Shown = context.netList;
   let dropService = timing.dropsFirstService === true;
 
-  const show = (list: Shown, after: number | undefined) => {
+  const show = (list: Shown, after: number | undefined, service = list?.service ?? showing?.service) => {
     if (after === undefined) return;
     showing = list;
     setTimeout(() => {
       context.netList = list;
       context.netScreen = list ? "list" : "playback";
+      context.netService = service;
       context.netHeaderCount += 1;
     }, after);
   };
 
   return (command) => {
-    if (command === "NSV0E0" && dropService) dropService = false;
-    else if (command === "NSV0E0") {
+    const service = /^NSV([0-9A-F]{2})0$/.exec(command)?.[1];
+    if (service && dropService) dropService = false;
+    else if (service && service !== "0E") {
+      show({ service: "F3", layer: 0 }, 4);
+      show(service === "0A" ? undefined : { service, layer: 1 }, timing.service ?? 500, service);
+    } else if (service === "0E") {
       show({ service: "F3", layer: 0 }, 4);
       show({ service: "0E", layer: 1 }, timing.tuneIn);
     } else if (command === "NLTQSTN") {

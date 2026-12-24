@@ -179,7 +179,12 @@ describe("sendIscp routing through commandToIscp", () => {
 
   it("uses the NRI service id for direct network-service selection", async () => {
     const driver = await makeDriver();
-    const rawSpy = vi.spyOn(driver, "raw").mockResolvedValue(undefined);
+    // The AVR answers a service selection with that service's header.
+    const context = testAvrContexts.get("TX-RZ50 1.2.3.4");
+    const rawSpy = vi.spyOn(driver, "raw").mockImplementation(async (command) => {
+      const service = /^NSV([0-9A-F]{2})0$/.exec(command as string)?.[1];
+      if (service) Object.assign(context, { netService: service, netHeaderCount: context.netHeaderCount + 1 });
+    });
     const { setAvrInfo } = { ...(await import("../src/avrInfoStore.js")), ...(await import("./helpers/avrInfo.js")) };
     setAvrInfo("TX-RZ50 1.2.3.4 main", {
       model: "TX-RZ50",
@@ -203,21 +208,21 @@ describe("sendIscp routing through commandToIscp", () => {
     await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
 
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
-    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0A0");
+    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0A0", expect.any(Function));
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
 
     rawSpy.mockClear();
     await driver.command({ zone: "main", command: "input-selector", args: "TuneIn Radio" });
     await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
-    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0E0");
+    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV0E0", expect.any(Function));
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
 
     rawSpy.mockClear();
     await driver.command({ zone: "main", command: "input-selector", args: "Play Queue" });
     await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledTimes(3));
     expect(rawSpy).toHaveBeenNthCalledWith(1, "SLI2B");
-    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV1D0");
+    expect(rawSpy).toHaveBeenNthCalledWith(2, "NSV1D0", expect.any(Function));
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
   });
 

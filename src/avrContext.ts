@@ -30,6 +30,8 @@ export class AvrContext {
   // The list the last NLT header opened: its service ("F3" the NET top list, "0E" TuneIn) and layer (0 the NET top
   // list, 1 a service's own top list); undefined on the playback screen or for a header without a layer.
   netList: { service: string; layer: number } | undefined;
+  // The service of the last NLT header, on a list or the playback screen ("0A" Spotify shows its playback screen).
+  netService: string | undefined;
   // Where in each service's menu the AVR is, for the title-path media ids (titlePathIds.ts).
   readonly netPaths = new NetPathTracker();
   // Who may walk the NET menu, one sequence at a time (see netMenuControl.ts).

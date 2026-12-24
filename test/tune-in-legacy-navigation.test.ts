@@ -88,8 +88,12 @@ function setup(mode: "legacy" | "modern" = "legacy", style: "full" | "mypresets"
     const command = typeof data === "function" ? data() : data;
     commands.push(command);
     if (command === "NTCTOP") emitMenu("net");
-    else if (command === "NSV0E0") emitMenu("root");
-    else if (command === "NTCSELECT") emitMenu(menu === "net" ? "root" : "presets");
+    else if (command === "NSV0E0") {
+      emitMenu("root");
+      // TuneIn's header, as the AVR sends it after a service selection.
+      Object.assign(testAvrContexts.get(physicalId), { netService: "0E", netList: { service: "0E", layer: 1 }, netScreen: "list" });
+      testAvrContexts.get(physicalId).netHeaderCount += 1;
+    } else if (command === "NTCSELECT") emitMenu(menu === "net" ? "root" : "presets");
     else if (command === "NTCRETURN") emitMenu(menu === "country" ? "location" : "root");
     else if (command.startsWith("NLSI")) {
       const index = Number(command.slice(4));

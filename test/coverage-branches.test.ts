@@ -222,7 +222,12 @@ describe("zone-agnostic processor branches", () => {
 describe("eISCP command routing branches", () => {
   it("covers NSS, NSV, TIP validation and unmapped LMD values", async () => {
     const driver = new EiscpDriver({ model: "M", host: "1.2.3.4", netMenuDelay: 0, tuneinPresetPosition: 2 }, testAvrContexts, testConfigStore) as any;
-    const raw = vi.spyOn(driver, "raw").mockResolvedValue(undefined);
+    // The AVR answers a service selection with that service's header.
+    const context = testAvrContexts.get("M 1.2.3.4");
+    const raw = vi.spyOn(driver, "raw").mockImplementation(async (command) => {
+      const service = /^NSV([0-9A-F]{2})0$/.exec(command as string)?.[1];
+      if (service) Object.assign(context, { netService: service, netHeaderCount: context.netHeaderCount + 1 });
+    });
     expect(extractNetworkServiceCode("NSS01")).toBe("NSS01");
     expect(extractNetworkServiceCode("SLINSSxx")).toBeUndefined();
     expect(extractNetworkServiceCode("NOPE")).toBeUndefined();
@@ -230,7 +235,7 @@ describe("eISCP command routing branches", () => {
     expect(isTuneInPresetCommand("TIPGG")).toBe(false);
     // Answered at once, carried out after that (modern navigation).
     await driver.sendIscp("NSV0A0", "zone2");
-    await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NSV0A0"));
+    await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NSV0A0", expect.any(Function)));
     raw.mockClear();
     await driver.sendIscp("TIP01", "main");
     await vi.waitFor(() => expect(raw).toHaveBeenCalledWith("NTCTOP", expect.any(Function)));

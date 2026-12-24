@@ -397,6 +397,7 @@ export class IscpCommandParser {
     const context = this.avrContexts.forEntity(entityId);
     if (context && /^[0-9A-Fa-f]{2}[0-9]/.test(value)) {
       context.netScreen = value[2] === "2" ? "playback" : "list";
+      context.netService = value.slice(0, 2).toUpperCase();
       const layerHex = value.substring(12, 14);
       context.netList = context.netScreen === "list" && /^[0-9A-Fa-f]{2}$/.test(layerHex) ? { service: value.slice(0, 2).toUpperCase(), layer: parseInt(layerHex, 16) } : undefined;
       context.netHeaderCount += 1;
