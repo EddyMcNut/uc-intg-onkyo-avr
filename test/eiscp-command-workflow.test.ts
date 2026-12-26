@@ -292,6 +292,51 @@ describe("EiscpCommandWorkflow", () => {
       });
     });
 
+    // Spotify shows its playback screen after NSV0A0; the NET top list before it does not count.
+    describe("service selection", () => {
+      it("modern: asks for the input once the AVR shows the service", async () => {
+        const { workflow, commands, warn } = setup("modern", { service: 1000 }, "192.0.2.40");
+        const sent = workflow.send("NSV0A0", "main");
+
+        await vi.advanceTimersByTimeAsync(500 + 900); // NET input, the NET menu delay, only the NET top list so far
+        expect(commands).toEqual(["SLI2B", "NSV0A0"]);
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "SLIQSTN"]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("modern: sends the selection once more when the AVR dropped it", async () => {
+        const { workflow, commands, warn } = setup("modern", { service: 1000, dropsFirstService: true }, "192.0.2.41");
+        const sent = workflow.send("NSV0A0", "main");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "NLTQSTN", "NSV0A0", "SLIQSTN"]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("modern: warns, and still asks for the input, when the AVR does not show the service", async () => {
+        const { workflow, commands, warn } = setup("modern", undefined, "192.0.2.42");
+        const sent = workflow.send("NSV0A0", "main");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "NLTQSTN", "NSV0A0", "SLIQSTN"]);
+        expect(warn).toHaveBeenCalledWith(expect.any(String), "service 0A", "service 0A after NSV0A0, also not within 10000 ms after sending it again (before that it showed no answer to NLTQSTN)");
+      });
+
+      it("legacy: sends the selection without waiting for the AVR", async () => {
+        const { workflow, commands } = setup("legacy", undefined, "192.0.2.43");
+        const sent = workflow.send("NSV0A0", "main");
+
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "SLIQSTN"]);
+      });
+    });
+
     describe("after power-on, while the AVR starts up", () => {
       // An AVR that sends NDS, switched on from standby.
       function startingUp(host: string) {
@@ -335,6 +380,38 @@ describe("EiscpCommandWorkflow", () => {
         await vi.runAllTimersAsync();
         await Promise.all([service, preset]);
         expect(commands).toEqual(["SLI2B", "NSV0E0", "NLSI00001", "NLSI00005"]);
+      });
+
+      // The activity: power on, Spotify as input, play. The play key waits for the start-up and for the service
+      // selection, which it does not stop, so it reaches Spotify.
+      it("sends a playback key once the AVR has started up and the service selection is done", async () => {
+        const { workflow, commands } = setup("modern", { service: 1000 }, "192.0.2.44");
+        const netStartup = startingUp("192.0.2.44");
+        const service = workflow.send("NSV0A0", "main");
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(true);
+        const play = workflow.sendPlaybackAfterStartup("NTCPLAY");
+
+        await vi.advanceTimersByTimeAsync(9000);
+        expect(commands).toEqual([]);
+
+        netStartup.netStatusReported();
+        await vi.advanceTimersByTimeAsync(500 + 900); // NET input, the NET menu delay, NSV0A0, no Spotify screen yet
+        expect(commands).toEqual(["SLI2B", "NSV0A0"]);
+
+        await vi.runAllTimersAsync();
+        await Promise.all([service, play]);
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "NTCPLAY", "SLIQSTN"]);
+      });
+
+      it("holds only playback keys, and only while the AVR starts up", () => {
+        const { workflow } = setup("modern", undefined, "192.0.2.45");
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(false);
+        startingUp("192.0.2.45");
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(true);
+        expect(workflow.holdsPlayback("NTCTRUP")).toBe(true);
+        expect(workflow.holdsPlayback("NTCTOP")).toBe(false);
+        expect(workflow.holdsPlayback("MVLUP")).toBe(false);
       });
 
       it("lets the Remote have its answer at once: in modern navigation always, in legacy only while the AVR starts up", () => {

@@ -26,6 +26,12 @@ const TUNEIN_MY_PRESETS_LIST: NetList = { service: "0E", layer: 2 };
 // AVR is asked which list it shows (NLTQSTN, answered within 40 ms by a TX-RZ50); unless that is the service's list,
 // the selection is sent once more and gets this long, as the service may still be loading.
 const SERVICE_RETRY_TIMEOUT = 10_000;
+
+// Playback keys of the NET input. During a start-up the AVR ignores them like the NET menu (a TX-RZ50 dropped the
+// play of an activity sent 10 s before NET was ready), so they wait as well.
+const PLAYBACK_KEY = /^NTC(PLAY|PAUSE|P\/P|STOP|TRUP|TRDN)$/;
+// How long a held playback key waits for the user's NET action that runs (a service selection with its retry).
+const PLAYBACK_AFTER_ACTION_TIMEOUT = 30_000;
 const NET_LIST_QUERY_TIMEOUT = 1000;
 
 export function netListTimeout(menuDelay: number): number {
@@ -38,11 +44,15 @@ const shows = (context: AvrContext, list: NetList): boolean => context.netList?.
 // within `timeoutMs`. Only headers after the command went out count: one that comes while it waits in the send queue
 // belongs to something before it.
 async function openNetList(context: AvrContext, raw: Raw, command: string, list: NetList, timeoutMs: number): Promise<boolean> {
+  return sendUntilShown(context, raw, command, () => shows(context, list), timeoutMs);
+}
+
+async function sendUntilShown(context: AvrContext, raw: Raw, command: string, isShown: () => boolean, timeoutMs: number): Promise<boolean> {
   let headersBefore = context.netHeaderCount;
   await raw(command, () => {
     headersBefore = context.netHeaderCount;
   });
-  return waitUntil(() => context.netHeaderCount > headersBefore && shows(context, list), timeoutMs);
+  return waitUntil(() => context.netHeaderCount > headersBefore && isShown(), timeoutMs);
 }
 
 // Ask the AVR which NET list it shows; resolves as soon as it answers, to a description for the log.
@@ -56,15 +66,16 @@ async function askNetList(context: AvrContext, raw: Raw): Promise<string> {
   return context.netScreen === "playback" ? "a playback screen" : "an unknown screen";
 }
 
-// Select a NET service (NSV) and wait until the AVR shows its list; when it does not, ask what it shows and send the
-// selection once more (see SERVICE_RETRY_TIMEOUT). Each wait ends as soon as the list is shown.
-async function selectNetService(context: AvrContext, raw: Raw, command: string, list: NetList, name: string, timeoutMs: number): Promise<string | undefined> {
-  if (await openNetList(context, raw, command, list, timeoutMs)) return undefined;
+// Select a NET service (NSV) and wait until the AVR shows it (`isShown`); when it does not, ask what it shows and send
+// the selection once more (see SERVICE_RETRY_TIMEOUT). Each wait ends as soon as the AVR shows it. Resolves to
+// undefined when shown, otherwise to what the AVR did not show.
+async function selectNetService(context: AvrContext, raw: Raw, command: string, isShown: () => boolean, name: string, timeoutMs: number): Promise<string | undefined> {
+  if (await sendUntilShown(context, raw, command, isShown, timeoutMs)) return undefined;
   const shown = await askNetList(context, raw);
-  if (shows(context, list)) return undefined;
+  if (isShown()) return undefined;
   log.info("eiscpCommandWorkflow: the AVR did not show %s within %d ms after %s (it shows %s), sending %s again", name, timeoutMs, command, shown, command);
   const retryMs = Math.max(SERVICE_RETRY_TIMEOUT, timeoutMs);
-  if (await openNetList(context, raw, command, list, retryMs)) return undefined;
+  if (await sendUntilShown(context, raw, command, isShown, retryMs)) return undefined;
   return `${name} after ${command}, also not within ${retryMs} ms after sending it again (before that it showed ${shown})`;
 }
 
@@ -76,7 +87,7 @@ async function selectNetService(context: AvrContext, raw: Raw, command: string, 
 export async function openTuneInMyPresets(context: AvrContext, raw: Raw, menuPosition: string, timeoutMs: number, tuneInServiceId?: string): Promise<string | undefined> {
   const steps = [{ command: `NLSI${menuPosition}`, list: TUNEIN_MY_PRESETS_LIST, name: "My Presets" }];
   if (tuneInServiceId) {
-    const notShown = await selectNetService(context, raw, `NSV${tuneInServiceId.toUpperCase()}0`, TUNEIN_TOP_LIST, "TuneIn", timeoutMs);
+    const notShown = await selectNetService(context, raw, `NSV${tuneInServiceId.toUpperCase()}0`, () => shows(context, TUNEIN_TOP_LIST), "TuneIn", timeoutMs);
     if (notShown) return notShown;
   } else {
     steps.unshift({ command: "NTCTOP", list: NET_TOP_LIST, name: "the NET top list" }, { command: "NTCSELECT", list: TUNEIN_TOP_LIST, name: "TuneIn" });
@@ -177,6 +188,22 @@ export class EiscpCommandWorkflow {
     if (!selected) return;
     await delay(this.dependencies.getConfig().netMenuDelay ?? 2500);
     await this.dependencies.raw(`${getZonePrefix("SLI", zone)}QSTN`);
+  }
+
+  // Whether `command` is a playback key that has to wait for the AVR's start-up (see sendPlaybackAfterStartup).
+  holdsPlayback(command: string): boolean {
+    return PLAYBACK_KEY.test(command) && this.avrContext()?.netStartup.isStarting() === true;
+  }
+
+  // A playback key during a start-up: sent once the AVR has started up and the user's NET action that runs (the
+  // service selection of the same activity) is done, so it reaches the service it was meant for. It does not stop that
+  // action, as a NET menu action would.
+  async sendPlaybackAfterStartup(command: string): Promise<void> {
+    await this.waitForStartup(command);
+    if (!(await this.dependencies.netMenu().userActionDone(PLAYBACK_AFTER_ACTION_TIMEOUT))) {
+      log.warn("eiscpCommandWorkflow: %s sent while a NET action still runs, %d ms after the start-up", command, PLAYBACK_AFTER_ACTION_TIMEOUT);
+    }
+    await this.dependencies.raw(command);
   }
 
   // While the AVR starts up after power-on it drops NET commands (see netStartup.ts). Waiting within the sequence keeps
@@ -292,7 +319,7 @@ export class EiscpCommandWorkflow {
     // the configured legacy NET-menu navigation with direct NSV selection.
     const legacyTuneIn = code === "NSS01" && config.networkNavigationMode === "legacy";
     if (directService && !legacyTuneIn) {
-      await this.dependencies.raw(`NSV${directService.id.toUpperCase()}0`);
+      await this.sendServiceSelection(directService.id, directService.name);
       return;
     }
 
@@ -308,6 +335,26 @@ export class EiscpCommandWorkflow {
     const zonePrefix = getZonePrefix("SLI", zone);
     await this.dependencies.raw(`${zonePrefix}2B`);
     await delay(menuDelay);
-    await this.dependencies.raw(`NSV${serviceId.toUpperCase()}0`);
+    await this.sendServiceSelection(serviceId, `service ${serviceId.toUpperCase()}`);
+  }
+
+  // NSV for service `serviceId`. In modern navigation it is checked: right after a start-up a TX-RZ30 carried a
+  // selection out only halfway (the NET top list with the cursor on the service), so it waits for a header of the
+  // service itself (a list, or Spotify's playback screen) and sends the selection once more if needed. Legacy
+  // navigation sends it as it always did.
+  private async sendServiceSelection(serviceId: string, name: string): Promise<void> {
+    const id = serviceId.toUpperCase();
+    const command = `NSV${id}0`;
+    const config = this.dependencies.getConfig();
+    const context = this.avrContext();
+    if (config.networkNavigationMode === "legacy" || !context) {
+      await this.dependencies.raw(command);
+      return;
+    }
+    const notShown = await selectNetService(context, this.dependencies.raw, command, () => context.netService === id, name, netListTimeout(config.netMenuDelay ?? 2500));
+    if (notShown) {
+      this.dependencies.netMenu().assertCurrent();
+      log.warn("eiscpCommandWorkflow: %s not selected: the AVR did not show %s", name, notShown);
+    }
   }
 }

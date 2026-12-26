@@ -11,13 +11,14 @@
 // share the command handler of the Remote. AsyncLocalStorage tells which sequence the running code belongs to.
 import { AsyncLocalStorage } from "node:async_hooks";
 import log from "./loggers.js";
-import { delay } from "./utils.js";
+import { delay, waitUntil } from "./utils.js";
 
 const logSource = "netMenuControl:";
 
 interface Sequence {
   label: string;
   stopped: boolean;
+  background: boolean;
 }
 
 // Thrown in a sequence that was stopped; navigate() and runInBackground() catch it.
@@ -40,12 +41,18 @@ export class NetMenuControl {
     }
     const interrupted = this.current !== undefined;
     if (this.current) this.current.stopped = true;
-    return this.run(label, () => work(interrupted));
+    return this.run(label, () => work(interrupted), false);
   }
 
   // Run `work` unless a sequence runs already.
   async runInBackground(label: string, work: () => Promise<void>): Promise<void> {
-    if (!this.current) await this.run(label, work);
+    if (!this.current) await this.run(label, work, true);
+  }
+
+  // Resolves once no action of the user runs (background work does not count), at most after `timeoutMs`; false when
+  // one still runs then.
+  async userActionDone(timeoutMs: number): Promise<boolean> {
+    return waitUntil(() => !this.current || this.current.background, timeoutMs);
   }
 
   // Whether the running code is part of a sequence.
@@ -65,8 +72,8 @@ export class NetMenuControl {
     this.assertCurrent();
   }
 
-  private async run<T>(label: string, work: () => Promise<T>): Promise<T | undefined> {
-    const sequence: Sequence = { label, stopped: false };
+  private async run<T>(label: string, work: () => Promise<T>, background: boolean): Promise<T | undefined> {
+    const sequence: Sequence = { label, stopped: false, background };
     this.current = sequence;
     try {
       const result = await this.own.run(sequence, work);
