@@ -382,6 +382,38 @@ describe("EiscpCommandWorkflow", () => {
         expect(commands).toEqual(["SLI2B", "NSV0E0", "NLSI00001", "NLSI00005"]);
       });
 
+      // The activity: power on, Spotify as input, play. The play key waits for the start-up and for the service
+      // selection, which it does not stop, so it reaches Spotify.
+      it("sends a playback key once the AVR has started up and the service selection is done", async () => {
+        const { workflow, commands } = setup("modern", { service: 1000 }, "192.0.2.44");
+        const netStartup = startingUp("192.0.2.44");
+        const service = workflow.send("NSV0A0", "main");
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(true);
+        const play = workflow.sendPlaybackAfterStartup("NTCPLAY");
+
+        await vi.advanceTimersByTimeAsync(9000);
+        expect(commands).toEqual([]);
+
+        netStartup.netStatusReported();
+        await vi.advanceTimersByTimeAsync(500 + 900); // NET input, the NET menu delay, NSV0A0, no Spotify screen yet
+        expect(commands).toEqual(["SLI2B", "NSV0A0"]);
+
+        await vi.runAllTimersAsync();
+        await Promise.all([service, play]);
+        expect(commands).toEqual(["SLI2B", "NSV0A0", "NTCPLAY", "SLIQSTN"]);
+      });
+
+      it("holds only playback keys, and only while the AVR starts up", () => {
+        const { workflow } = setup("modern", undefined, "192.0.2.45");
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(false);
+        startingUp("192.0.2.45");
+        expect(workflow.holdsPlayback("NTCPLAY")).toBe(true);
+        expect(workflow.holdsPlayback("NTCTRUP")).toBe(true);
+        expect(workflow.holdsPlayback("NTCTOP")).toBe(false);
+        expect(workflow.holdsPlayback("MVLUP")).toBe(false);
+      });
+
       it("lets the Remote have its answer at once: in modern navigation always, in legacy only while the AVR starts up", () => {
         expect(setup("modern", undefined, "192.0.2.34").workflow.answersAtOnce()).toBe(true);
         const { workflow } = setup("legacy", undefined, "192.0.2.34");

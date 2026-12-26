@@ -75,6 +75,24 @@ describe("NetMenuControl", () => {
     expect(sent).toEqual(["load1", "user"]);
   });
 
+  it("tells when the user's action is done, not waiting for background work", async () => {
+    const menu = new NetMenuControl();
+    await expect(menu.userActionDone(1000)).resolves.toBe(true);
+
+    const user = menu.navigate("user", () => menu.wait(2000));
+    const done = menu.userActionDone(5000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(Promise.race([done, Promise.resolve("waiting")])).resolves.toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1100);
+    await expect(done).resolves.toBe(true);
+    await user;
+
+    const background = menu.runInBackground("load", () => menu.wait(2000));
+    await expect(menu.userActionDone(100)).resolves.toBe(true);
+    await vi.runAllTimersAsync();
+    await background;
+  });
+
   it("passes on other errors and is free again afterwards", async () => {
     const menu = new NetMenuControl();
     await expect(menu.navigate("a", () => Promise.reject(new Error("not connected")))).rejects.toThrow("not connected");

@@ -26,6 +26,12 @@ const TUNEIN_MY_PRESETS_LIST: NetList = { service: "0E", layer: 2 };
 // AVR is asked which list it shows (NLTQSTN, answered within 40 ms by a TX-RZ50); unless that is the service's list,
 // the selection is sent once more and gets this long, as the service may still be loading.
 const SERVICE_RETRY_TIMEOUT = 10_000;
+
+// Playback keys of the NET input. During a start-up the AVR ignores them like the NET menu (a TX-RZ50 dropped the
+// play of an activity sent 10 s before NET was ready), so they wait as well.
+const PLAYBACK_KEY = /^NTC(PLAY|PAUSE|P\/P|STOP|TRUP|TRDN)$/;
+// How long a held playback key waits for the user's NET action that runs (a service selection with its retry).
+const PLAYBACK_AFTER_ACTION_TIMEOUT = 30_000;
 const NET_LIST_QUERY_TIMEOUT = 1000;
 
 export function netListTimeout(menuDelay: number): number {
@@ -182,6 +188,22 @@ export class EiscpCommandWorkflow {
     if (!selected) return;
     await delay(this.dependencies.getConfig().netMenuDelay ?? 2500);
     await this.dependencies.raw(`${getZonePrefix("SLI", zone)}QSTN`);
+  }
+
+  // Whether `command` is a playback key that has to wait for the AVR's start-up (see sendPlaybackAfterStartup).
+  holdsPlayback(command: string): boolean {
+    return PLAYBACK_KEY.test(command) && this.avrContext()?.netStartup.isStarting() === true;
+  }
+
+  // A playback key during a start-up: sent once the AVR has started up and the user's NET action that runs (the
+  // service selection of the same activity) is done, so it reaches the service it was meant for. It does not stop that
+  // action, as a NET menu action would.
+  async sendPlaybackAfterStartup(command: string): Promise<void> {
+    await this.waitForStartup(command);
+    if (!(await this.dependencies.netMenu().userActionDone(PLAYBACK_AFTER_ACTION_TIMEOUT))) {
+      log.warn("eiscpCommandWorkflow: %s sent while a NET action still runs, %d ms after the start-up", command, PLAYBACK_AFTER_ACTION_TIMEOUT);
+    }
+    await this.dependencies.raw(command);
   }
 
   // While the AVR starts up after power-on it drops NET commands (see netStartup.ts). Waiting within the sequence keeps

@@ -226,6 +226,22 @@ describe("sendIscp routing through commandToIscp", () => {
     expect(rawSpy).toHaveBeenNthCalledWith(3, "SLIQSTN");
   });
 
+  it("holds the play key while the AVR starts up, and answers at once", async () => {
+    const driver = await makeDriver();
+    const rawSpy = vi.spyOn(driver, "raw").mockResolvedValue(undefined);
+    const { netStartup } = testAvrContexts.get("TX-RZ50 1.2.3.4");
+    netStartup.connected();
+    netStartup.netStatusReported();
+    netStartup.powerReported("PWR", false);
+    netStartup.powerOnSent();
+
+    await driver.command("network-usb play");
+    expect(rawSpy).not.toHaveBeenCalledWith("NTCPLAY");
+
+    netStartup.netStatusReported();
+    await vi.waitFor(() => expect(rawSpy).toHaveBeenCalledWith("NTCPLAY"));
+  });
+
   it("passes ISCP with TIP prefix directly to sendIscp via raw() call", async () => {
     const driver = await makeDriver();
     const rawSpy = vi.spyOn(driver, "raw").mockResolvedValue(undefined);

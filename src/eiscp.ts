@@ -582,6 +582,11 @@ export class EiscpDriver extends EventEmitter {
   private async sendIscp(iscpCommand: string, zone: string = "main"): Promise<void> {
     // Hot path: most commands are plain ISCP and do not require TIP/NSS special handling.
     if (!iscpCommand.startsWith("TIP") && iscpCommand.indexOf("NSS") === -1 && !iscpCommand.startsWith("NSV")) {
+      if (iscpCommand.startsWith("NTC") && this.commandWorkflow.holdsPlayback(iscpCommand)) {
+        // Answered at once: the start-up can take 20 s.
+        this.commandWorkflow.sendPlaybackAfterStartup(iscpCommand).catch((err) => log.warn("%s %s not carried out: %s", logSource, iscpCommand, err));
+        return;
+      }
       await this.raw(iscpCommand);
       return;
     }

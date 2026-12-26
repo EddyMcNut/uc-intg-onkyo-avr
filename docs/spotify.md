@@ -30,8 +30,20 @@ To set up an Activity for Spotify, have a look at these screenshots:
 
 Previous/Next on the remote will only work if you can also use previous/next directly in your Spotify app, that depends on the subscription you have for Spotify.
 
+### Starting the activity with the AVR in standby
+
+After switching on from standby, the AVR needs up to about 20 seconds before it accepts network commands, while for example HDMI inputs are ready much sooner. With `Modern` network navigation, and when your AVR reports that its network part is ready, the integration holds the Spotify input selection and `play/pause` until then, and sends them in the order of your activity. So an activity like this works without long delays:
+
+- switch on
+- Input source: `spotify`
+- `play/pause`
+
+With `Legacy` network navigation, keep delays between these steps.
+
+`play` continues the last music played with Spotify on the AVR, also when the Spotify app on your phone is not connected to the AVR at that moment.
+
 If selecting `spotify` as Input source does not work, check the manual of your AVR to see if Spotify is even available as selectable input on the AVR:
 
-- your AVR _does_ have a Spotify input: run setup of this integration again and increase the value for 'NET sub-source selection delay'
+- your AVR _does_ have a Spotify input and you use legacy navigation: run setup of this integration again and increase the value for 'NET sub-source selection delay'
 - your AVR does _not_ have a Spotify input, just try `net`, see [input-selector](./input-selector.md#net) for more info
 - your AVR does _not_ have a `net` input, this setup is not possible, in that case you can use the Spotify app on your phone and if the Spotify app allows then send music to your AVR using Bluetooth, Airplay or ChromeCast
