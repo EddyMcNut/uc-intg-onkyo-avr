@@ -22,7 +22,7 @@ The integration is now able to collect the exact names that your specific AVR is
 
 ### Select Spotify/Deezer/... directly
 
-As from v0.7.3 you can select the 'sub-sources'of `NET` directly, let's say you want the AVR to switch to TuneIn, you can select `tunein` as Input source and the integration will make sure that _first_ the command is send to switch to `NET` and then a _second_ command is send to select `TuneIn` as the sub-source in NET. After switching to `NET` your AVR might need a few moments to setup, the next command is send with a delay **automatically** which you can configure during setup:
+As from v0.7.3 you can select the 'sub-sources'of `NET` directly, let's say you want the AVR to switch to TuneIn, you can select `tunein` as Input source and the integration will make sure that _first_ the command is send to switch to `NET` and then a _second_ command is send to select `TuneIn` as the sub-source in NET. After switching to `NET` your AVR might need a few moments to setup, the next command is send with a delay **automatically** which you can configure during setup. With `Modern` network navigation the integration also waits after switching on from standby until the AVR reports that its network part is ready, and checks that the AVR really selected the sub-source (sending it once more if not):
 
 ![](/screenshots/net-subsource-delay.png)
 

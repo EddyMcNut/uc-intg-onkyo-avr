@@ -30,6 +30,10 @@ To set up an Activity for Music-server, have a look at these screenshots:
 
 Commands on the remote will only work if you can also use those commands directly in your AVR app.
 
+### Starting the activity with the AVR in standby
+
+After switching on from standby, the AVR needs time before it accepts network commands, while for example HDMI inputs are ready much sooner. With `Modern` network navigation, and when your AVR reports that its network part is ready, the integration holds the input selection until then and checks that the AVR really selected Music Server. So no delay is needed between `switch on` and the Input source step. With `Legacy` network navigation, add a delay of about 20 seconds between these steps.
+
 ### Change setting directly on the Unfolded Circle Remote
 
 It's recommended to _disable_ the setting `Coverflow in media browser` to get the best experience for navigating the Music-server menu through this integration. To do so, click in the top right corner of the screen on the remote, select Settings > User Interface > Coverflow in media browser: off.
@@ -62,5 +66,5 @@ In case browsing/selecting is not working reliably for you, in WebConfigurator s
 
 If selecting `music-server` as Input source does not work, check the manual of your AVR to see if Music Server is even available as selectable input on the AVR:
 
-- your AVR _does_ have a music-server input: run setup of this integration again and increase the value for 'NET sub-source selection delay'
+- your AVR _does_ have a music-server input and you use legacy navigation: run setup of this integration again and increase the value for 'NET sub-source selection delay'
 - your AVR does _not_ have a `music-server` input, this setup is not possible

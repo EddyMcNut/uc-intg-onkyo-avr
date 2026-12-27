@@ -34,6 +34,10 @@ To set up an Activity for Deezer, have a look at these screenshots:
 
 Commands on the remote will only work if you can also use those commands directly in your Deezer app, that depends on the subscription you have for Deezer.
 
+### Starting the activity with the AVR in standby
+
+After switching on from standby, the AVR needs time before it accepts network commands, while for example HDMI inputs are ready much sooner. With `Modern` network navigation, and when your AVR reports that its network part is ready, the integration holds the input selection until then and checks that the AVR really selected Deezer. So no delay is needed between `switch on` and the Input source step. With `Legacy` network navigation, add a delay of about 20 seconds between these steps.
+
 ### Change setting directly on the Unfolded Circle Remote
 
 It's recommended to _disable_ the setting `Coverflow in media browser` to get the best experience for navigating the Deezer menu through this integration. To do so, click in the top right corner of the screen on the remote, select Settings > User Interface > Coverflow in media browser: off.
@@ -66,6 +70,6 @@ In case browsing/selecting is not working reliably for you, in WebConfigurator s
 
 If selecting `deezer` as Input source does not work, check the manual of your AVR to see if Deezer is even available as selectable input on the AVR:
 
-- your AVR _does_ have a Deezer input: run setup of this integration again and increase the value for 'NET sub-source selection delay'
+- your AVR _does_ have a Deezer input and you use legacy navigation: run setup of this integration again and increase the value for 'NET sub-source selection delay'
 - your AVR does _not_ have a Deezer input, just try `net`, see [input-selector](./input-selector.md#net) for more info
 - your AVR does _not_ have a `net` input, this setup is not possible, in that case you can use the Deezer app on your phone and if the Deezer app allows then send music to your AVR using Bluetooth, Airplay or ChromeCast

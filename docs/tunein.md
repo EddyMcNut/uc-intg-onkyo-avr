@@ -36,22 +36,20 @@ To set up an Activity for TuneIn, have a look at these screenshots:
 
   ![](../screenshots/tunein-preset.png)
 
-  **Note: `tunein-preset` only works when AVR already has selected TuneIn as source**
+  **Note: with `Legacy` network navigation, `tunein-preset` only works when AVR already has selected TuneIn as source**
 
 - Now, when you select your TuneIn activity and then select one of your presets on the screen of your remote, the integration will select that TuneIn preset and play it, **as the integration needs to navigate the TuneIn menu, it needs a few seconds before the station starts playing**
 
   ![](../screenshots/tunein-ui-pic.jpg)
 
 - After a power-on from standby, the AVR's NET part might only be ready after max 20 seconds, while inputs like DAB are ready much sooner.
-- If configured `Modern` for `Network navigation`, the integration holds TuneIn commands until the AVR reports that NET is ready, so long delays in the activity aren't needed. For reliable startup you could set:
+- If configured `Modern` for `Network navigation`, the integration holds TuneIn commands until the AVR reports that NET is ready, and sends them in the order of your activity, so no delays are needed:
   - Switch ON
-  - Delay 3000ms
   - InputSource = TuneIn
-  - Delay 3000ms
   - TUNEIN_PRESET_X
 - Unfortunately not all models report being ready for NET commands, in that case the integration will not hold TuneIn commands: then in the startup sequence you need to add a delay of about 20 s between switching on and the TuneIn step.
 
-- If selecting preset is not always working, consider running setup again and set `NET sub source selection delay` to a higher value.
+- If selecting preset is not always working with `Legacy` network navigation, consider running setup again and set `NET sub source selection delay` to a higher value.
 
   ![](/screenshots/net-subsource-delay.png)
 
@@ -77,6 +75,6 @@ In case browsing/selecting is not working reliably for you, in WebConfigurator s
 
 If selecting `tunein` as Input source does not work, check the manual of your AVR to see if TuneIn is even available as selectable input on the AVR:
 
-- your AVR _does_ have a TuneIn input: run setup of this integration again and increase the value for 'NET sub-source selection delay'
+- your AVR _does_ have a TuneIn input and you use legacy navigation: run setup of this integration again and increase the value for 'NET sub-source selection delay'
 - your AVR does _not_ have a TuneIn input, just try `net`, see [input-selector](./input-selector.md#net) for more info
 - your AVR does _not_ have a `net` input, this setup is not possible, in that case you can use the TuneIn app on your phone and if the TuneIn app allows then send music to your AVR using Bluetooth, Airplay or ChromeCast

@@ -20,3 +20,5 @@ This integration has been made possible by:
 - [albaintor](https://github.com/albaintor): for letting me use a piece of the awesome toolkit for entity migrations in this integration and his Sony AVR code helped me improve this integration some more.
 - [mitchcapper](https://github.com/mitchcapper/onkyo-eiscp/blob/importer_rewrite_proto_upgrade/eiscp/commands.py) for collecting more eISCP commands
 - [tomoffel](https://github.com/EddyMcNut/uc-intg-onkyo-avr/tree/main/eiscpdocs) for collecting more eISCP commands
+- [Potm](https://unfolded.community/t/started-work-on-an-onkyo-avr-pioneer-avr-integra-avr-custom-integration/3430/153?u=eddy) for feedback,logs and testing the Legacy NET menu navigation
+- [ShadowKirbKirb](https://discord.com/channels/553671366411288576/1405962064521855127/1584692938645176485) for feedback,logs and testing the Modern NET menu navigation
